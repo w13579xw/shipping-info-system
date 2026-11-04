@@ -122,6 +122,9 @@
     </style>
 </head>
 <body>
+    {% if public_demo %}
+    <p class="container mt-3 text-muted">资讯来源为英国海事与海岸警卫署（GOV.UK）。打开详情可查看原文。</p>
+    {% endif %}
     <nav class="navbar navbar-expand-lg navbar-dark bg-dark">
         <div class="container-fluid">
             <a class="navbar-brand" href="/">航运信息服务系统V2.0</a>
@@ -248,6 +251,11 @@
 
     <script src="https://cdn.bootcdn.net/ajax/libs/twitter-bootstrap/5.2.3/js/bootstrap.bundle.min.js"></script>
     <script>
+    function escapeHtml(value) {
+        const element = document.createElement('span');
+        element.textContent = value ?? '';
+        return element.innerHTML;
+    }
         // 加载个性推荐
         function loadRecommendations() {
             const recommendationSection = document.getElementById('recommendationSection');
@@ -265,10 +273,10 @@
                         recommendationList.innerHTML = news.map(item => `
                             <a href="#" class="list-group-item list-group-item-action" onclick="showNewsDetail('${item.id}')">
                                 <div class="d-flex w-100 justify-content-between">
-                                    <h6 class="mb-1">${item.title}</h6>
+                                    <h6 class="mb-1">${escapeHtml(item.title)}</h6>
                                     <small>${item.date}</small>
                                 </div>
-                                ${item.summary ? `<p class="mb-1 small text-muted">${item.summary}</p>` : ''}
+                                ${item.summary ? `<p class="mb-1 small text-muted">${escapeHtml(item.summary)}</p>` : ''}
                             </a>
                         `).join('');
                     }
@@ -340,7 +348,7 @@
                 const newsItem = document.createElement('tr');
                 newsItem.innerHTML = `
                     <td>
-                        <div class="news-title">${news.title}</div>
+                        <div class="news-title">${escapeHtml(news.title)}</div>
                         <div class="mt-2">
                             ${news.keywords ? news.keywords.split(' ').map(keyword => 
                                 `<span class="keywords-tag">${keyword.trim()}</span>`
@@ -482,7 +490,7 @@
             const historyHtml = historyList.map(item => `
                 <div class="card mb-2">
                     <div class="card-body">
-                        <h5 class="card-title">${item.title}</h5>
+                        <h5 class="card-title">${escapeHtml(item.title)}</h5>
                         <p class="card-text">
                             <small class="text-muted">浏览时间：${item.view_time}</small>
                         </p>
@@ -541,7 +549,7 @@
                     if (data.success) {
                         const contentElement = document.getElementById('newsContent');
                         contentElement.innerHTML = `
-                            <h2 class="mb-4">${data.data.title}</h2>
+                            <h2 class="mb-4">${escapeHtml(data.data.title)}</h2>
                             <div class="mb-3">
                                 <small class="text-muted">发布时间：${data.data.date}</small>
                             </div>

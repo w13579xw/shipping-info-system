@@ -142,8 +142,9 @@ def validate_ship_image(upload):
         with Image.open(upload) as image:
             if image.format not in ('JPEG', 'PNG', 'WEBP'):
                 raise ValueError('仅支持JPEG、PNG和WEBP图片')
-            if image.width * image.height > 25000000:
-                raise ValueError('图片像素总量不得超过2500万')
+            max_megapixels = 8 if settings.PUBLIC_DEMO else 25
+            if image.width * image.height > max_megapixels * 1000000:
+                raise ValueError(f'图片像素总量不得超过{max_megapixels * 100}万')
             image.verify()
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
         raise ValueError('文件不是可读取的有效图片')
@@ -154,9 +155,6 @@ def validate_ship_image(upload):
 @require_POST
 def detect_ship(request):
     """校验上传并输出独立结果文件；清理输入时不会误删识别结果。"""
-    if settings.PUBLIC_DEMO:
-        return JsonResponse({'success': False, 'error': '公网演示版暂未启用船舶识别'}, status=503)
-
     upload = request.FILES.get('image')
     if not upload:
         return JsonResponse({'success': False, 'error': '未找到上传的图片'}, status=400)
@@ -164,6 +162,20 @@ def detect_ship(request):
         validate_ship_image(upload)
     except ValueError as exc:
         return JsonResponse({'success': False, 'error': str(exc)}, status=400)
+
+    if settings.PUBLIC_DEMO:
+        try:
+            from app01.utils.ship_onnx import detect_and_annotate
+
+            with _inference_lock:
+                result_image, boxes = detect_and_annotate(upload)
+            return JsonResponse({
+                'success': True,
+                'result_image': result_image,
+                'detections': [describe_detection(name, score) for name, score in boxes],
+            })
+        except (OSError, ImportError, RuntimeError, ValueError):
+            return JsonResponse({'success': False, 'error': '船舶识别暂不可用，请稍后重试'}, status=503)
 
     folder = Path(settings.MEDIA_ROOT) / 'ship_detection'
     folder.mkdir(parents=True, exist_ok=True)
@@ -184,12 +196,7 @@ def detect_ship(request):
             detections = []
             for box in prediction.boxes:
                 name = prediction.names[int(box.cls[0])]
-                detections.append({
-                    'class': name,
-                    'class_zh': SHIP_CLASS_MAP.get(name, name),
-                    'description': SHIP_CLASS_DESC.get(name, ''),
-                    'confidence': float(box.conf[0]),
-                })
+                detections.append(describe_detection(name, float(box.conf[0])))
         return JsonResponse({
             'success': True,
             'result_image': 'media/ship_detection/' + result.name,
@@ -202,3 +209,12 @@ def detect_ship(request):
     finally:
         # 仅删除本请求的临时输入；结果文件留给浏览器读取。
         source.unlink(missing_ok=True)
+
+
+def describe_detection(name, confidence):
+    return {
+        'class': name,
+        'class_zh': SHIP_CLASS_MAP.get(name, name),
+        'description': SHIP_CLASS_DESC.get(name, ''),
+        'confidence': confidence,
+    }

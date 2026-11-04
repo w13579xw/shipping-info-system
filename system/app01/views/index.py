@@ -12,7 +12,11 @@ def index(request):
 
     # 从MongoDB获取资讯总数（MongoDB 不可用时降级为 0，保证首页可用）
     news_count = 0
-    if not settings.PUBLIC_DEMO:
+    if settings.PUBLIC_DEMO:
+        from app01.utils.public_news import public_news_collection
+
+        news_count = public_news_collection(refresh=False).count_documents({})
+    else:
         try:
             with MongoClient(settings.MONGODB_URI, serverSelectionTimeoutMS=2000) as client:
                 db = client[settings.MONGODB_NAME]

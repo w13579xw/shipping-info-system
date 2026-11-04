@@ -90,6 +90,9 @@
     </style>
 </head>
 <body>
+    {% if public_demo %}
+    <p class="container mt-3 text-muted">资讯来源为英国海事与海岸警卫署（GOV.UK）。打开详情可查看原文。</p>
+    {% endif %}
     <!-- 新闻内容模态框 -->
     <div class="modal fade" id="newsModal" tabindex="-1" aria-labelledby="newsModalLabel" aria-hidden="true">
         <div class="modal-dialog modal-lg">
@@ -175,6 +178,11 @@
 
     <script src="https://cdn.bootcdn.net/ajax/libs/twitter-bootstrap/5.2.3/js/bootstrap.bundle.min.js"></script>
     <script>
+    function escapeHtml(value) {
+        const element = document.createElement('span');
+        element.textContent = value ?? '';
+        return element.innerHTML;
+    }
         // 加载浏览历史
         function loadHistory() {
             fetch('/news/api/history')
@@ -184,7 +192,7 @@
                     if (data.success && data.data.list.length > 0) {
                         historyList.innerHTML = data.data.list.map(item => `
                             <div class="news-item" onclick="showNewsDetail('${item.news_id}')">
-                                <div class="news-title">${item.title}</div>
+                                <div class="news-title">${escapeHtml(item.title)}</div>
                                 <div class="news-meta">
                                     <i class="bi bi-clock"></i> ${item.view_time}
                                     <div class="mt-1">
@@ -218,7 +226,7 @@
                     if (data.success && data.data.length > 0) {
                         hotNewsList.innerHTML = data.data.map(item => `
                             <div class="news-item" onclick="showNewsDetail('${item.id}')">
-                                <div class="news-title">${item.title}</div>
+                                <div class="news-title">${escapeHtml(item.title)}</div>
                                 <div class="news-meta">
                                     <i class="bi bi-eye"></i> ${item.views} 阅读
                                     <i class="bi bi-calendar ms-2"></i> ${item.date}
@@ -253,7 +261,7 @@
                     if (data.success && data.data.length > 0) {
                         recommendationList.innerHTML = data.data.map(item => `
                             <div class="news-item" onclick="showNewsDetail('${item.id}')">
-                                <div class="news-title">${item.title}</div>
+                                <div class="news-title">${escapeHtml(item.title)}</div>
                                 <div class="news-meta">
                                     <i class="bi bi-calendar"></i> ${item.date}
                                     <div class="mt-1">
@@ -286,7 +294,7 @@
                     if (data.success) {
                         const newsData = data.data;
                         const modalContent = `
-                            <h4>${newsData.title}</h4>
+                            <h4>${escapeHtml(newsData.title)}</h4>
                             <div class="text-muted mb-3">
                                 <i class="bi bi-calendar"></i> ${newsData.date}
                                 <div class="mt-1">
@@ -367,7 +375,7 @@
                     if (data.success && data.data.length > 0) {
                         searchResults.innerHTML = data.data.map(item => `
                             <div class="news-item" onclick="showNewsDetail('${item.id}')">
-                                <div class="news-title">${item.title}</div>
+                                <div class="news-title">${escapeHtml(item.title)}</div>
                                 <div class="news-meta">
                                     <i class="bi bi-calendar"></i> ${item.date}
                                     <div class="mt-1">

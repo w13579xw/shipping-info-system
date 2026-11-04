@@ -185,7 +185,9 @@
                 console.log('解析响应数据:', data);
                 if (data.success) {
                     const resultImage = document.getElementById('resultImage');
-                    resultImage.src = '/' + data.result_image.replace(/^\/+/, '');
+                    resultImage.src = data.result_image.startsWith('data:image/jpeg;base64,')
+                        ? data.result_image
+                        : '/' + data.result_image.replace(/^\/+/, '');
                     resultImage.style.display = 'block';
                     const detectionInfo = document.getElementById('detectionInfo');
                     const detectionList = detectionInfo.querySelector('.detection-list');

@@ -1,3 +1,5 @@
+import re
+
 from django.http import JsonResponse
 from django.shortcuts import render
 from pymongo import MongoClient
@@ -16,6 +18,14 @@ from django.db.models import Count
 client = MongoClient(settings.MONGODB_URI, serverSelectionTimeoutMS=2000)
 db = client[settings.MONGODB_NAME]
 collection = db[settings.MONGODB_COLLECTION]
+
+
+def news_collection():
+    if settings.PUBLIC_DEMO:
+        from app01.utils.public_news import public_news_collection
+
+        return public_news_collection()
+    return collection
 
 
 def _mongo_guard(func):
@@ -40,7 +50,9 @@ def news_list(request):
     
     # 获取热门关键词
     hot_keywords = get_hot_keywords()
-    return render(request, 'news_list.html', {'hot_keywords': hot_keywords})
+    return render(request, 'news_list.html', {
+        'hot_keywords': hot_keywords, 'public_demo': settings.PUBLIC_DEMO,
+    })
 
 @_mongo_guard
 def news_api_list(request):
@@ -50,7 +62,7 @@ def news_api_list(request):
     try:
         # 确保page从1开始
         page = max(1, int(request.GET.get('page', 1)))
-        page_size = int(request.GET.get('page_size', 10))
+        page_size = max(1, min(50, int(request.GET.get('page_size', 10))))
     except ValueError:
         page = 1
         page_size = 10
@@ -64,6 +76,8 @@ def news_api_list(request):
     # 构建查询条件
     query = {}
     if keyword:
+        if settings.PUBLIC_DEMO:
+            keyword = re.escape(keyword[:100])
         query['$or'] = [
             {'title': {'$regex': keyword, '$options': 'i'}},
             {'keywords': {'$regex': keyword, '$options': 'i'}}
@@ -84,9 +98,9 @@ def news_api_list(request):
                 print(f"[{datetime.now()}] Invalid end_date format: {end_date}")
     
     # 查询数据并排序
-    total = collection.count_documents(query)
+    total = news_collection().count_documents(query)
     skip = (page - 1) * page_size
-    news_data = list(collection.find(query, {
+    news_data = list(news_collection().find(query, {
         'title': 1,
         'summary': 1,
         'date': 1,
@@ -119,7 +133,7 @@ def get_hot_keywords(limit=20):
     """获取热门关键词统计"""
     try:
         # 从数据库中获取所有新闻的关键词
-        all_news = collection.find({}, {'keywords': 1})
+        all_news = news_collection().find({}, {'keywords': 1})
 
         # 统计关键词频率
         keyword_counter = Counter()
@@ -167,7 +181,7 @@ def get_user_news_history(request):
     # 从MongoDB中获取这些新闻的关键词信息
     news_keywords = {
         str(news['_id']): news.get('keywords', '')
-        for news in collection.find({'_id': {'$in': [ObjectId(nid) for nid in news_ids]}}, {'keywords': 1})
+        for news in news_collection().find({'_id': {'$in': [ObjectId(nid) for nid in news_ids]}}, {'keywords': 1})
     }
     
     history_list = [{
@@ -205,7 +219,7 @@ def get_recommended_news(request):
     recent_news_ids = [history.news_id for history in recent_history]
     
     # 获取这些新闻的关键词
-    news_list = list(collection.find({'_id': {'$in': [ObjectId(nid) for nid in recent_news_ids]}}))    
+    news_list = list(news_collection().find({'_id': {'$in': [ObjectId(nid) for nid in recent_news_ids]}}))
     keywords = []
     for news in news_list:
         if 'keywords' in news and news['keywords']:
@@ -225,7 +239,7 @@ def get_recommended_news(request):
         }
         
         # 获取候选新闻
-        candidate_news = list(collection.find(query))
+        candidate_news = list(news_collection().find(query))
         
         # 计算每条新闻的推荐分数
         scored_news = []
@@ -268,7 +282,7 @@ def get_recommended_news(request):
 def news_api_detail(request, news_id):
     """获取咨询详情数据API"""
     try:
-        news = collection.find_one({'_id': ObjectId(news_id)})
+        news = news_collection().find_one({'_id': ObjectId(news_id)})
         if news:
             # 如果用户已登录，记录浏览历史
             if request.session.get('user_info'):
@@ -314,7 +328,7 @@ def get_hot_news(request):
                 'data': []
             })
             
-        for news in collection.find({'_id': {'$in': [ObjectId(nid) for nid in hot_news_ids]}}):
+        for news in news_collection().find({'_id': {'$in': [ObjectId(nid) for nid in hot_news_ids]}}):
             # 处理日期格式
             date_str = ''
             try:
@@ -355,7 +369,7 @@ def news_recommended(request):
     if request.session.get('user_info'):
         user = UserInfo.objects.get(id=request.session['user_info']['id'])
     ModuleVisit.objects.create(module_name='news_recommended', user=user)
-    return render(request, 'news_recommended.html')
+    return render(request, 'news_recommended.html', {'public_demo': settings.PUBLIC_DEMO})
 
 
 def news_api_search_bm25(request):
@@ -369,7 +383,7 @@ def news_api_search_bm25(request):
 
     try:
         # 从MongoDB获取所有文档
-        documents = list(collection.find({}, {
+        documents = list(news_collection().find({}, {
             'title': 1,
             'content': 1,
             'date': 1,
@@ -384,7 +398,7 @@ def news_api_search_bm25(request):
         search_results = bm25_search(
             corpus=corpus,
             query=query,
-            language='mixed',
+            language='english' if settings.PUBLIC_DEMO else 'mixed',
             top_k=10
         )
 
