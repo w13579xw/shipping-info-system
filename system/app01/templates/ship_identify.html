@@ -2,7 +2,7 @@
 <html lang="zh">
 <head>
     <meta charset="UTF-8">
-    <title>船舶识别 - 航运信息系统</title>
+    <title>船舶识别 - 航运信息服务系统V2.0</title>
     <link rel="shortcut icon" href="/static/favicon/user.ico" type="image/x-icon">
     <link rel="stylesheet" href="https://cdn.staticfile.org/twitter-bootstrap/3.3.7/css/bootstrap.min.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/css/font-awesome.min.css">
@@ -103,6 +103,8 @@
         <div class="upload-container">
             <h4>上传图片</h4>
             <form id="uploadForm" enctype="multipart/form-data">
+                {% csrf_token %}
+                <p class="text-muted">支持JPEG、PNG、WEBP，文件不超过10MB，总像素不超过2500万。</p>
                 <div class="form-group">
                     <input type="file" class="form-control" id="imageInput" accept="image/*" required>
                 </div>
@@ -113,6 +115,7 @@
 
         <div class="result-container">
             <h4>识别结果</h4>
+            <img id="resultImage" alt="船舶识别标注结果" style="display:none;max-width:100%;height:auto;">
             <div id="detectionInfo" class="mt-3" style="display: none;">
                 <div class="detection-list"></div>
             </div>
@@ -168,6 +171,7 @@
             console.log('开始发送识别请求...');
             fetch('/ship/detect', {
                 method: 'POST',
+                headers: {'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value},
                 body: formData
             })
             .then(response => {
@@ -180,6 +184,9 @@
             .then(data => {
                 console.log('解析响应数据:', data);
                 if (data.success) {
+                    const resultImage = document.getElementById('resultImage');
+                    resultImage.src = '/' + data.result_image.replace(/^\/+/, '');
+                    resultImage.style.display = 'block';
                     const detectionInfo = document.getElementById('detectionInfo');
                     const detectionList = detectionInfo.querySelector('.detection-list');
 

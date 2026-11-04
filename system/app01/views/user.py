@@ -143,5 +143,4 @@ def image_code(request):
     request.session.set_expiry(60)
     response = HttpResponse(content_type='png')
     img.save(response, 'png')
-    print('code:', code_str)
     return response

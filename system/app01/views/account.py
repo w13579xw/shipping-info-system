@@ -17,7 +17,7 @@ class LoginForm(forms.Form):
     )
     password = forms.CharField(
         label='密码',
-        widget=forms.PasswordInput(attrs={'class': 'form-control', 'placeholder': '请输入密码', 'data-empty-message': '这个字段是必填项'}, render_value=True),
+        widget=forms.PasswordInput(attrs={'class': 'form-control', 'placeholder': '请输入密码', 'data-empty-message': '这个字段是必填项'}),
         required=True,  # 默认值不为空
     )
 

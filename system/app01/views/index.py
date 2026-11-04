@@ -12,14 +12,14 @@ def index(request):
 
     # 从MongoDB获取资讯总数（MongoDB 不可用时降级为 0，保证首页可用）
     news_count = 0
-    try:
-        client = MongoClient(settings.MONGODB_URI, serverSelectionTimeoutMS=2000)
-        db = client[settings.MONGODB_NAME]
-        collection = db[settings.MONGODB_COLLECTION]
-        news_count = collection.count_documents({})
-        client.close()
-    except PyMongoError as e:
-        print(f'[index] MongoDB 不可用：{e}')
+    if not settings.PUBLIC_DEMO:
+        try:
+            with MongoClient(settings.MONGODB_URI, serverSelectionTimeoutMS=2000) as client:
+                db = client[settings.MONGODB_NAME]
+                collection = db[settings.MONGODB_COLLECTION]
+                news_count = collection.count_documents({})
+        except PyMongoError as e:
+            print(f'[index] MongoDB 不可用：{e}')
 
     # 获取论坛帖子总数
     post_count = Post.objects.count()
@@ -28,7 +28,8 @@ def index(request):
         'port_count': port_count,
         'ship_count': ship_count,
         'news_count': news_count,
-        'post_count': post_count
+        'post_count': post_count,
+        'public_demo': settings.PUBLIC_DEMO,
     }
 
     return render(request, 'index.html', context)

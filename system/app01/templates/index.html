@@ -2,7 +2,7 @@
 <html lang="zh">
 <head>
     <meta charset="UTF-8">
-    <title>航运信息系统</title>
+    <title>航运信息服务系统V2.0</title>
     <link rel="stylesheet" href="https://cdn.staticfile.org/twitter-bootstrap/3.3.7/css/bootstrap.min.css">
     <style>
         body {
@@ -158,8 +158,11 @@
     </div>
     <div class="hero-section">
         <div class="container">
-            <h1 class="hero-title">欢迎使用航运信息系统</h1>
+            <h1 class="hero-title">欢迎使用航运信息服务系统V2.0</h1>
             <p class="hero-subtitle">为您提供全面的航运信息服务和专业的行业解决方案</p>
+            {% if public_demo %}
+            <p>公网演示版。账号和论坛内容可能随服务重启清空。问答、船舶识别和在线资讯暂未启用，请使用演示数据。</p>
+            {% endif %}
             <div class="search-box">
                 <form id="searchForm" onsubmit="return handleSearch(event)">
                     <input type="text" id="searchInput" placeholder="搜索航运信息、船舶、航线..." class="form-control">

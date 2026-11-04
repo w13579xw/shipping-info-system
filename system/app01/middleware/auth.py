@@ -51,10 +51,6 @@ class M1(MiddlewareMixin):
                     need_auth = False
                     break
         
-        print('需要认证：', need_auth)
-        print('请求路径：', request.path)
-
-
         # 管理员路径列表
         admin_paths = [
             '/admin/',      # 管理员相关页面
@@ -94,14 +90,6 @@ class M1(MiddlewareMixin):
                 request.session['redirect_url'] = request.path
                 return redirect('/user/login')
         
-        # 打印当前session信息
-        print('当前管理员：', request.session.get('admin_info'))
-        print('当前用户：', request.session.get('user_info'))
-        print('需要管理员权限：', need_admin)
-        print('最终路径：', request.session.get('redirect_url'))
-        print('Session Key:', request.session.session_key)
-        print(dict(request.session))
-
     def process_response(self, request, response):
         return response
 

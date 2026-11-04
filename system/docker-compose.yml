@@ -1,4 +1,4 @@
-# 航运信息系统 - 一键启动（web + MySQL + MongoDB + Neo4j）
+# 航运信息服务系统V2.0 - 一键启动（web + MySQL + MongoDB + Neo4j）
 # 使用前请先准备 .env（复制 .env.example 并填入密钥）
 # 启动：docker compose up --build
 services:
@@ -7,7 +7,7 @@ services:
     container_name: shipping-web
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "127.0.0.1:${WEB_PORT:-8000}:8000"
     environment:
       # 容器内通过服务名访问其他服务
       - MONGODB_URI=mongodb://mongo:27017
@@ -21,8 +21,10 @@ services:
       - DB_PORT=3306
       # 密钥从 .env 注入
       - DJANGO_SECRET_KEY=${DJANGO_SECRET_KEY}
-      - DJANGO_DEBUG=${DJANGO_DEBUG:-True}
+      - DJANGO_DEBUG=${DJANGO_DEBUG:-False}
       - DJANGO_ALLOWED_HOSTS=${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}
+      - DJANGO_HTTPS=${DJANGO_HTTPS:-False}
+      - DJANGO_INITIAL_ADMIN_PASSWORD=${DJANGO_INITIAL_ADMIN_PASSWORD:-}
       - NEO4J_USER=${NEO4J_USER:-neo4j}
       - NEO4J_PASSWORD=${NEO4J_PASSWORD}
       - OPENAI_API_KEY=${OPENAI_API_KEY}
@@ -30,9 +32,12 @@ services:
     volumes:
       - media_data:/app/media
     depends_on:
-      - mysql
-      - mongo
-      - neo4j
+      mysql:
+        condition: service_healthy
+      mongo:
+        condition: service_started
+      neo4j:
+        condition: service_started
 
   mysql:
     image: mysql:8.0
@@ -41,8 +46,11 @@ services:
     environment:
       MYSQL_ROOT_PASSWORD: ${DB_PASSWORD}
       MYSQL_DATABASE: django
-    ports:
-      - "3306:3306"
+    healthcheck:
+      test: ["CMD-SHELL", "mysql --protocol=tcp -h 127.0.0.1 -u root --password=\"$$MYSQL_ROOT_PASSWORD\" django -e 'SELECT 1' >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
     volumes:
       - mysql_data:/var/lib/mysql
 
@@ -50,8 +58,6 @@ services:
     image: mongo:6
     container_name: shipping-mongo
     restart: unless-stopped
-    ports:
-      - "27017:27017"
     volumes:
       - mongo_data:/data/db
 
@@ -61,9 +67,6 @@ services:
     restart: unless-stopped
     environment:
       NEO4J_AUTH: ${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD}
-    ports:
-      - "7474:7474"
-      - "7687:7687"
     volumes:
       - neo4j_data:/data
 

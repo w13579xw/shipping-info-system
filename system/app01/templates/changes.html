@@ -1,0 +1,16 @@
+{% extends 'layout.html' %}
+{% block content %}
+<div class="container"><div class="panel panel-default">
+  <div class="panel-heading">{{ title }}</div>
+  <div class="panel-body">
+    <form method="post" novalidate>{% csrf_token %}
+      {% for field in form %}<div class="form-group">
+        <label>{{ field.label }}</label>{{ field }}
+        <span class="text-danger">{{ field.errors.0 }}</span>
+      </div>{% endfor %}
+      <button class="btn btn-primary" type="submit">保存密码</button>
+      <a class="btn btn-default" href="/admin/list">返回管理员列表</a>
+    </form>
+  </div>
+</div></div>
+{% endblock %}

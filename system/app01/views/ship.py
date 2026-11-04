@@ -1,12 +1,9 @@
 from django.http import JsonResponse
 from django.shortcuts import render
 from django.views.decorators.csrf import csrf_exempt
-import cv2
-import numpy as np
 from pathlib import Path
 import os
 import json
-from ultralytics import YOLO
 from django.conf import settings
 import shutil
 
@@ -120,120 +117,88 @@ def save_image(request):
     except Exception as e:
         return JsonResponse({'success': False, 'error': f'保存图片时出错：{str(e)}'})
 
-@csrf_exempt
-def detect_ship(request):
-    if request.method != 'POST':
-        return JsonResponse({'success': False, 'error': '仅支持POST请求'})
-    
+# 模型首次需要时加载；普通页面无需安装推理依赖也能打开。
+from functools import lru_cache
+from threading import Lock
+from PIL import Image, UnidentifiedImageError
+from django.views.decorators.http import require_POST
+import uuid
+
+_inference_lock = Lock()
+
+
+@lru_cache(maxsize=1)
+def get_ship_model():
+    """缓存单个推理实例，避免每张图片重复读取权重。"""
+    from ultralytics import YOLO
+    return YOLO(MODEL_PATH)
+
+
+def validate_ship_image(upload):
+    """在创建输出文件之前验证大小、实际格式及像素总量。"""
+    if upload.size > 10 * 1024 * 1024:
+        raise ValueError('图片不得超过10MB')
     try:
-        # 获取上传的图片
-        image_file = request.FILES.get('image')
-        if not image_file:
-            return JsonResponse({'success': False, 'error': '未找到上传的图片'})
-
-        # 保存上传的图片
-        save_dir = os.path.join(settings.MEDIA_ROOT, 'ship_detection')
-        print(f'保存目录: {save_dir}')
-        if not os.path.exists(save_dir):
-            os.makedirs(save_dir, exist_ok=True)
-            print('创建保存目录成功')
-
-        # 生成临时文件路径
-        import uuid
-        file_ext = os.path.splitext(image_file.name)[1]
-        temp_filename = f"{uuid.uuid4().hex}{file_ext}"
-        temp_path = os.path.join(save_dir, temp_filename)
-
-        # 保存上传的文件
-        print(f'临时文件路径: {temp_path}')
-        with open(temp_path, 'wb+') as f:
-            for chunk in image_file.chunks():
-                f.write(chunk)
-        print('上传文件保存成功')
-
-        # 加载模型并进行预测
-        try:
-            print(f'加载模型路径: {MODEL_PATH}')
-            model = YOLO(MODEL_PATH)
-            print('模型加载成功，开始预测...')
-            results = model.predict(source=temp_path, save=True, project=save_dir)
-            print('模型预测完成')
-            
-            if not results:
-                return JsonResponse({'success': False, 'error': '模型未返回有效结果'})
-
-            # 获取结果图片路径
-            predict_dir = os.path.join(save_dir, 'predict')
-            result_filename = temp_filename
-            predict_path = os.path.join(predict_dir, temp_filename)
-            final_path = os.path.join(save_dir, result_filename)
-
-            # 移动结果图片到目标目录
-            print(f'预测结果路径: {predict_path}')
-            print(f'最终保存路径: {final_path}')
-            try:
-                if os.path.exists(predict_path):
-                    # 确保目标目录存在
-                    os.makedirs(os.path.dirname(final_path), exist_ok=True)
-                    # 如果目标文件已存在，先删除
-                    if os.path.exists(final_path):
-                        os.remove(final_path)
-                    shutil.copy2(predict_path, final_path)
-                    print('结果图片复制成功')
-                    
-                    # 验证文件是否成功复制
-                    if not os.path.exists(final_path):
-                        return JsonResponse({'success': False, 'error': '结果图片复制失败'})
-                else:
-                    print('预测结果图片不存在')
-                    return JsonResponse({'success': False, 'error': '模型预测结果图片未生成'})
-
-                # 删除predict文件夹
-                if os.path.exists(predict_dir):
-                    shutil.rmtree(predict_dir)
-                    print('清理predict文件夹')
-
-                # 删除识别结果文件
-                if os.path.exists(temp_path):
-                    os.remove(temp_path)
-                    print('识别结果文件删除成功')
+        with Image.open(upload) as image:
+            if image.format not in ('JPEG', 'PNG', 'WEBP'):
+                raise ValueError('仅支持JPEG、PNG和WEBP图片')
+            if image.width * image.height > 25000000:
+                raise ValueError('图片像素总量不得超过2500万')
+            image.verify()
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
+        raise ValueError('文件不是可读取的有效图片')
+    finally:
+        upload.seek(0)
 
 
-            except Exception as e:
-                print(f'文件处理出错：{str(e)}')
-                return JsonResponse({'success': False, 'error': f'文件处理出错：{str(e)}'})
+@require_POST
+def detect_ship(request):
+    """校验上传并输出独立结果文件；清理输入时不会误删识别结果。"""
+    if settings.PUBLIC_DEMO:
+        return JsonResponse({'success': False, 'error': '公网演示版暂未启用船舶识别'}, status=503)
 
-            # 处理检测结果
+    upload = request.FILES.get('image')
+    if not upload:
+        return JsonResponse({'success': False, 'error': '未找到上传的图片'}, status=400)
+    try:
+        validate_ship_image(upload)
+    except ValueError as exc:
+        return JsonResponse({'success': False, 'error': str(exc)}, status=400)
+
+    folder = Path(settings.MEDIA_ROOT) / 'ship_detection'
+    folder.mkdir(parents=True, exist_ok=True)
+    token = uuid.uuid4().hex
+    source = folder / (token + '_input.jpg')
+    result = folder / (token + '_result.jpg')
+    try:
+        # PIL转换消除上传文件名和扩展名的影响；模型只接收已验证图片。
+        with Image.open(upload) as image:
+            image.convert('RGB').save(source, format='JPEG')
+        with _inference_lock:
+            model = get_ship_model()
+            predictions = model.predict(source=str(source), save=False)
+            if not predictions:
+                return JsonResponse({'success': False, 'error': '模型未返回结果'}, status=503)
+            prediction = predictions[0]
+            prediction.save(filename=str(result))
             detections = []
-            if len(results) > 0:
-                boxes = results[0].boxes
-                print(f'检测到 {len(boxes)} 个目标')
-                for box in boxes:
-                    x1, y1, x2, y2 = box.xyxy[0].tolist()
-                    conf = float(box.conf[0])
-                    cls = int(box.cls[0])
-                    class_name = results[0].names[cls]
-                    detections.append({
-                        'class': class_name,
-                        'class_zh': SHIP_CLASS_MAP.get(class_name, class_name),
-                        'description': SHIP_CLASS_DESC.get(class_name, ''),
-                        'confidence': conf
-                    })
-                    print(f'类别：{results[0].names[cls]}, 置信度：{conf:.2f}, 边界框：[{x1}, {y1}, {x2}, {y2}]')
-
-            result_path = os.path.join('media', 'ship_detection', result_filename)
-            result_path = result_path.replace('\\', '/')
-            return JsonResponse({
-                'success': True,
-                'result_image': result_path,
-                'detections': detections
-            })
-
-        except Exception as e:
-            return JsonResponse({'success': False, 'error': f'模型处理失败：{str(e)}'})
-
-    except Exception as e:
+            for box in prediction.boxes:
+                name = prediction.names[int(box.cls[0])]
+                detections.append({
+                    'class': name,
+                    'class_zh': SHIP_CLASS_MAP.get(name, name),
+                    'description': SHIP_CLASS_DESC.get(name, ''),
+                    'confidence': float(box.conf[0]),
+                })
         return JsonResponse({
-            'success': False,
-            'error': f'处理过程中出错：{str(e)}'
+            'success': True,
+            'result_image': 'media/ship_detection/' + result.name,
+            'detections': detections,
         })
+    except (ImportError, FileNotFoundError):
+        return JsonResponse({'success': False, 'error': '识别依赖或模型权重未就绪，请联系维护人员'}, status=503)
+    except Exception:
+        return JsonResponse({'success': False, 'error': '识别暂不可用，请检查模型环境后重试'}, status=503)
+    finally:
+        # 仅删除本请求的临时输入；结果文件留给浏览器读取。
+        source.unlink(missing_ok=True)

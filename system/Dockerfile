@@ -1,4 +1,4 @@
-# 航运信息系统 - Django 应用镜像
+# 航运信息服务系统V2.0 - Django 应用镜像
 FROM python:3.11-slim
 
 # 阻止生成 .pyc、强制日志实时输出
@@ -17,7 +17,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # 先安装依赖，充分利用 Docker 层缓存
-COPY requirements.txt .
+COPY requirements.txt requirements-web.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
 # 拷贝项目代码

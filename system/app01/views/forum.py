@@ -2,6 +2,8 @@ from django.shortcuts import render, redirect
 from django.contrib import messages
 from django.http import JsonResponse
 from app01.models import Post, Comment
+from django.core.paginator import Paginator
+from django.db.models import Q
 
 def forum_list(request):
     """论坛帖子列表"""
@@ -21,10 +23,14 @@ def forum_list(request):
     if filter_type == 'my_posts' and user_id:
         posts = Post.objects.filter(author_id=user_id)
     elif filter_type == 'my_comments' and user_id:
-        posts = Post.objects.filter(comments__author_id=user_id).distinct()
+        posts = Post.objects.filter(id__in=Comment.objects.filter(author_id=user_id).values('post_id'))
     else:
         posts = Post.objects.all()
 
+    # 搜索仅作用于当前用户选择的帖子范围，避免覆盖“我的帖子”筛选。
+    keyword = request.GET.get('keyword', '').strip()[:100]
+    if keyword:
+        posts = posts.filter(Q(title__icontains=keyword) | Q(content__icontains=keyword))
     # 添加评论数注释
     posts = posts.annotate(comment_count=Count('comments'))
 
@@ -35,10 +41,18 @@ def forum_list(request):
         posts = posts.order_by('-created_at')
 
     # 预加载评论
-    posts = posts.prefetch_related('comments')
+    posts = posts.select_related('author').prefetch_related('comments')
+    # 主键用于同一发布时间下的稳定排序，避免相邻分页重复展示。
+    posts = posts.order_by(*posts.query.order_by, '-id')
+    page = Paginator(posts, 8).get_page(request.GET.get('page', 1))
+    query = request.GET.copy()
+    query.pop('page', None)
 
     context = {
-        'posts': posts,
+        'posts': page,
+        'page_obj': page,
+        'query_string': query.urlencode(),
+        'keyword': keyword,
         'filter_type': filter_type,
         'sort_by': sort_by
     }
@@ -62,7 +76,13 @@ def post_add(request):
     title = request.POST.get('title')
     content = request.POST.get('content')
     user_id = request.session['user_info']['id']
-    
+    # 与模型长度保持一致；空白输入及超长内容不写入数据库。
+    title = (title or '').strip()
+    content = (content or '').strip()
+    if not title or len(title) > 100 or not content or len(content) > 20000:
+        messages.error(request, '标题需为1至100字，正文需为1至20000字')
+        return render(request, 'forum/post_add.html', {'draft_title': title, 'draft_content': content})
+
     Post.objects.create(
         title=title,
         content=content,

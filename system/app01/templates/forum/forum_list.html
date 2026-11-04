@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>论坛 - 航运系统</title>
+    <title>论坛 - 航运信息服务系统V2.0</title>
     <link rel="shortcut icon" href="/static/favicon/user.ico" type="image/x-icon">
     <link href="https://cdn.bootcdn.net/ajax/libs/twitter-bootstrap/5.3.1/css/bootstrap.min.css" rel="stylesheet">
 </head>
@@ -40,6 +40,17 @@
         </div>
         {% endif %}
 
+        <form method="get" class="card card-body mb-3">
+            <input type="hidden" name="filter" value="{{ filter_type }}">
+            <input type="hidden" name="sort" value="{{ sort_by }}">
+            <label for="forum-keyword">搜索帖子标题或正文</label>
+            <div class="d-flex gap-2 mt-2">
+                <input id="forum-keyword" name="keyword" maxlength="100" value="{{ keyword }}" class="form-control" placeholder="例如：港口、船舶、检索">
+                <button class="btn btn-primary text-nowrap flex-shrink-0" type="submit">搜索</button>
+                <a href="/forum/list" class="btn btn-outline-secondary text-nowrap flex-shrink-0">重置</a>
+            </div>
+            <small class="text-muted mt-2">共 {{ page_obj.paginator.count }} 条，每页8条，当前第 {{ page_obj.number }} / {{ page_obj.paginator.num_pages }} 页</small>
+        </form>
         <div class="row">
             {% for post in posts %}
             <div class="col-12 mb-3">
@@ -61,12 +72,16 @@
             </div>
             {% empty %}
             <div class="col-12">
-                <div class="alert alert-info">暂无帖子，来发布第一个帖子吧！</div>
+                <div class="alert alert-info">{% if keyword %}未找到匹配帖子，请调整关键词或重置筛选。{% else %}暂无帖子，来发布第一个帖子吧！{% endif %}</div>
             </div>
             {% endfor %}
         </div>
     </div>
 
+    <nav aria-label="帖子分页" class="container mb-4 d-flex gap-2">
+        {% if page_obj.has_previous %}<a class="btn btn-outline-primary" href="?{{ query_string }}&page={{ page_obj.previous_page_number }}">上一页</a>{% endif %}
+        {% if page_obj.has_next %}<a class="btn btn-outline-primary" href="?{{ query_string }}&page={{ page_obj.next_page_number }}">下一页</a>{% endif %}
+    </nav>
     <script src="https://cdn.bootcdn.net/ajax/libs/twitter-bootstrap/5.3.1/js/bootstrap.bundle.min.js"></script>
     <script>
         function checkLoginAndRedirect(url) {

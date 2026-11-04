@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.http import JsonResponse
 from django.shortcuts import render
 from django.views.decorators.csrf import csrf_exempt
@@ -25,6 +26,13 @@ def ask_question(request):
             'data': None
         }, status=405)
     
+    if settings.PUBLIC_DEMO:
+        return JsonResponse({
+            'code': 503,
+            'message': '公网演示版暂未启用航运问答',
+            'data': None,
+        }, status=503)
+
     try:
         data = json.loads(request.body)
         question = data.get('question')
@@ -170,4 +178,3 @@ def ask_question(request):
             'message': f'服务器内部错误：{str(e)}',
             'data': None
         }, status=500)
-                

@@ -65,7 +65,6 @@ def admin_reset(request, admin_id):
     admin_instance = Admin.objects.filter(id=admin_id).first()
     title = f'重置密码 - {admin_instance.username}'
     if request.method == 'GET':
-        print(admin_instance.password)
         form = AdminResetModelForm()
         return render(request, 'changes.html', {'form': form, 'title': title})
     form = AdminResetModelForm(
@@ -73,7 +72,6 @@ def admin_reset(request, admin_id):
         data=request.POST
     )
     if form.is_valid():
-        print(form.cleaned_data)
         form.save()
         return redirect('/admin/list')
     return render(request, 'changes.html', {'form': form, 'title': title})
