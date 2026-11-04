@@ -182,6 +182,15 @@
         </div>
         <div class="example-questions" style="margin-bottom: 20px; padding: 15px; background-color: #f8f9fa; border-radius: 8px;">
             <h4 style="color: #2a5298; margin-bottom: 15px;">示例问题：</h4>
+            {% if public_demo %}
+            <p>使用 V2.0 港口资料查询港口代码、位置和航线分类。</p>
+            <div class="question-list">
+                <button type="button" class="btn btn-info" onclick="document.getElementById('userInput').value=this.textContent; document.getElementById('userInput').focus();">CNSHA 是哪个港口？</button>
+                <button type="button" class="btn btn-info" onclick="document.getElementById('userInput').value=this.textContent; document.getElementById('userInput').focus();">上海有哪些港口？</button>
+                <button type="button" class="btn btn-info" onclick="document.getElementById('userInput').value=this.textContent; document.getElementById('userInput').focus();">荷兰有哪些港口？</button>
+                <button type="button" class="btn btn-info" onclick="document.getElementById('userInput').value=this.textContent; document.getElementById('userInput').focus();">东南亚航线有哪些港口？</button>
+            </div>
+            {% else %}
             <div style="margin-bottom: 15px;">
                 <h5 style="color: #1e88e5; margin-bottom: 10px;">港口领域</h5>
                 <div class="question-list" style="display: flex; flex-wrap: wrap; gap: 10px;">
@@ -198,6 +207,7 @@
                     <button class="btn btn-success" onclick="document.getElementById('userInput').value='船舶安全管理的主要内容有哪些？'; document.getElementById('userInput').focus();">船舶安全管理的主要内容有哪些？</button>
                 </div>
             </div>
+            {% endif %}
         </div>
         <div class="chat-messages" id="chatMessages">
             <div class="message bot">
@@ -210,18 +220,29 @@
             </div>
         </div>
         <div class="input-container">
-            <textarea id="userInput" placeholder="请输入您的问题..."></textarea>
+            <textarea id="userInput" placeholder="请输入您的问题..."{% if public_demo %} maxlength="200"{% endif %}></textarea>
             <button id="sendButton" onclick="sendMessage()">发送</button>
         </div>
     </div>
 
     <script src="https://cdn.staticfile.org/jquery/2.1.1/jquery.min.js"></script>
     <script src="https://cdn.staticfile.org/twitter-bootstrap/3.3.7/js/bootstrap.min.js"></script>
+    {% if not public_demo %}
     <script src="https://cdn.jsdelivr.net/npm/marked@12.0.0/marked.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/highlight.js@11.9.0/highlight.min.js"></script>
+    {% endif %}
     <script>
+    function escapeHtml(text) {
+        const element = document.createElement('span');
+        element.textContent = text;
+        return element.innerHTML;
+    }
+
     function addBotMessage(message) {
         const chatMessages = document.getElementById('chatMessages');
+        {% if public_demo %}
+        const parsedMessage = escapeHtml(message).replace(/\n/g, '<br>');
+        {% else %}
         // 移除不必要的星号
         message = message.replace(/\*\*([^*]+)\*\*/g, '$1');
         message = message.replace(/\*([^*]+)\*/g, '$1');
@@ -234,6 +255,7 @@
         });
         // 解析Markdown内容
         const parsedMessage = marked.parse(message);
+        {% endif %}
         chatMessages.innerHTML += `
             <div class="message bot">
                 <div class="avatar">
@@ -260,7 +282,7 @@
         // 添加用户消息
         chatMessages.innerHTML += `
             <div class="message user">
-                <div class="message-content">${message}</div>
+                <div class="message-content">${escapeHtml(message)}</div>
                 <div class="avatar">
                     <img src="/static/img/user-avatar.svg" alt="User">
                 </div>
@@ -304,9 +326,6 @@
         })
         .then(response => {
             clearTimeout(timeoutId);
-            if (!response.ok) {
-                throw new Error(`HTTP错误! 状态码: ${response.status}`);
-            }
             return response.json().catch(error => {
                 console.error('JSON解析错误:', error);
                 throw new Error('服务器返回了无效的数据格式');

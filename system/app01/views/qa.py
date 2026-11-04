@@ -6,6 +6,7 @@ import json
 from openai import OpenAI
 import traceback
 from app01.utils.build_kg_utils import PortKnowledgeGraphBuilder
+from app01.utils.port_qa import answer_port_question
 from myProject.settings import OPENAI_API_KEY, OPENAI_BASE_URL
 
 def qa_page(request):
@@ -15,7 +16,7 @@ def qa_page(request):
     if request.session.get('user_info'):
         user = UserInfo.objects.get(id=request.session['user_info']['id'])
     ModuleVisit.objects.create(module_name='knowledge_graph', user=user)
-    return render(request, 'qa.html')
+    return render(request, 'qa.html', {'public_demo': settings.PUBLIC_DEMO})
 
 @csrf_exempt
 def ask_question(request):
@@ -26,23 +27,25 @@ def ask_question(request):
             'data': None
         }, status=405)
     
-    if settings.PUBLIC_DEMO:
-        return JsonResponse({
-            'code': 503,
-            'message': '公网演示版暂未启用航运问答',
-            'data': None,
-        }, status=503)
-
     try:
         data = json.loads(request.body)
-        question = data.get('question')
+        question = data.get('question') if isinstance(data, dict) else None
         
-        if not question:
+        if not isinstance(question, str) or not question.strip():
             return JsonResponse({
                 'code': 400,
                 'message': '问题不能为空',
                 'data': None
             }, status=400)
+
+        if settings.PUBLIC_DEMO:
+            if len(question) > 200:
+                return JsonResponse({'code': 400, 'message': '问题最多 200 字', 'data': None}, status=400)
+            return JsonResponse({
+                'code': 200,
+                'message': '成功',
+                'data': {'answer': answer_port_question(question)},
+            })
         
         
         # 初始化OpenAI客户端

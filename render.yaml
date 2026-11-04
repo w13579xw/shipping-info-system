@@ -5,9 +5,13 @@ services:
     plan: free
     autoDeployTrigger: "off"
     region: singapore
-    rootDir: system
-    buildCommand: pip install -r requirements-web.txt && python manage.py collectstatic --noinput
-    startCommand: sh entrypoint.sh
+    rootDir: .
+    buildCommand: >-
+      cd system &&
+      pip install -r requirements-web.txt &&
+      python -c "from app01.utils.port_qa import port_index; assert port_index()['港口']" &&
+      python manage.py collectstatic --noinput
+    startCommand: cd system && exec sh entrypoint.sh
     healthCheckPath: /
     envVars:
       - key: PYTHON_VERSION
