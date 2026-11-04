@@ -38,6 +38,9 @@ DEBUG = os.getenv('DJANGO_DEBUG', 'True').lower() in ('true', '1', 'yes')
 PUBLIC_DEMO = os.getenv('PUBLIC_DEMO', 'False').lower() in ('true', '1', 'yes')
 
 ALLOWED_HOSTS = [h.strip() for h in os.getenv('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',') if h.strip()]
+render_hostname = os.getenv('RENDER_EXTERNAL_HOSTNAME', '').strip()
+if render_hostname and render_hostname not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append(render_hostname)
 
 # Enable only behind a trusted HTTPS proxy that overwrites X-Forwarded-Proto.
 if os.getenv('DJANGO_HTTPS', 'False').lower() in ('true', '1', 'yes'):
