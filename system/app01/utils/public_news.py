@@ -62,18 +62,23 @@ def store_articles(collection, articles):
 
 
 @lru_cache(maxsize=1)
+def snapshot_articles():
+    return json.loads(SNAPSHOT.read_text(encoding='utf-8'))
+
+
+@lru_cache(maxsize=1)
 def snapshot_collection():
     from mongomock import MongoClient
 
     collection = MongoClient().demo.news
-    store_articles(collection, json.loads(SNAPSHOT.read_text(encoding='utf-8')))
+    store_articles(collection, snapshot_articles())
     return collection
 
 
-def public_news_collection(*, refresh=True):
+def public_news_collection():
     global next_refresh
     collection = snapshot_collection()
-    if refresh and monotonic() >= next_refresh:
+    if monotonic() >= next_refresh:
         next_refresh = monotonic() + 1800
         try:
             store_articles(collection, fetch_articles())

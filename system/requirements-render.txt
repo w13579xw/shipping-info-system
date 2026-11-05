@@ -1,3 +1,1 @@
 -r requirements-web.txt
-onnxruntime>=1.19,<2
-mongomock>=4.3,<5

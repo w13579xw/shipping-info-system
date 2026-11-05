@@ -12,3 +12,5 @@ PyStemmer
 pandas
 tqdm
 Pillow
+onnxruntime>=1.19,<2
+mongomock>=4.3,<5
