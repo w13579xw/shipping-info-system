@@ -42,6 +42,7 @@ class ShippingStructuredReward(ORM):
         completions: List[str],
         valid_source_ids: Optional[List[Any]] = None,
         expected_refusal: Optional[List[Any]] = None,
+        required_source_types: Optional[List[Any]] = None,
         **kwargs,
     ) -> List[float]:
         rewards: List[float] = []
@@ -53,6 +54,18 @@ class ShippingStructuredReward(ORM):
                 except Exception:
                     raw_ids = []
             allowed_set: Set[str] = set(raw_ids or [])
+
+            raw_req = (
+                required_source_types[idx]
+                if required_source_types and idx < len(required_source_types)
+                else []
+            )
+            if isinstance(raw_req, str):
+                try:
+                    raw_req = json.loads(raw_req)
+                except Exception:
+                    raw_req = []
+            req_types: Set[str] = set(raw_req or [])
 
             exp_ref = (
                 expected_refusal[idx]
@@ -66,6 +79,24 @@ class ShippingStructuredReward(ORM):
                 allow_minor_punct_fix=False,
             )
             score = float(res["score"])
+
+            # 校验引用 source_id 与 source_type 前缀一致性及必需证据源覆盖度
+            parsed = res.get("parsed")
+            if parsed is not None:
+                type_mismatch = False
+                for c in parsed.citations:
+                    if (
+                        (c.source_id == "图谱" and c.source_type != "knowledge_graph")
+                        or (c.source_id.startswith("百科") and c.source_type != "maritime_fact")
+                        or (c.source_id.startswith("新闻") and c.source_type != "news")
+                    ):
+                        type_mismatch = True
+                        break
+                missing_req = bool(
+                    req_types and not parsed.refusal and (req_types - {c.source_type for c in parsed.citations})
+                )
+                if type_mismatch or missing_req:
+                    score = max(0.0, score - 0.15)
 
             # 若严格解析失败但仅因中文右引号 `”}` 等轻微标点微瑕所致，给予 0.10 密集过渡奖励，引导 RL 拉回 ASCII 引号
             if not res["json_valid"]:
@@ -135,11 +166,66 @@ def run_self_tests() -> None:
         '{"answer": "抱歉，当前检索库中无相关依据。", "citations": [], "entities": [], '
         '"confidence": "low", "refusal": true, "refusal_reason": "问题属于“一般翻译”。”}'
     )
+    wrong_source_type = json.dumps(
+        {
+            "answer": "上海港位于中国上海市 [图谱]，近期保持增长 [新闻1]。",
+            "citations": [
+                {"source_id": "图谱", "source_type": "news", "title": "港口图谱", "ref_id": "MATCH"},
+                {"source_id": "新闻1", "source_type": "news", "title": "上海港新闻", "ref_id": "news_01"},
+            ],
+            "entities": ["上海港"],
+            "confidence": "high",
+            "refusal": False,
+            "refusal_reason": "",
+        },
+        ensure_ascii=False,
+    )
+    missing_req_type = json.dumps(
+        {
+            "answer": "上海港位于中国上海市 [图谱]。",
+            "citations": [
+                {"source_id": "图谱", "source_type": "knowledge_graph", "title": "港口图谱", "ref_id": "MATCH"},
+            ],
+            "entities": ["上海港"],
+            "confidence": "high",
+            "refusal": False,
+            "refusal_reason": "",
+        },
+        ensure_ascii=False,
+    )
 
     scores = reward_fn(
-        completions=[perfect, wrapped, fabricated_cite, missing_field, proper_refusal, fullwidth_quote_refusal],
-        valid_source_ids=[["图谱", "新闻1"], ["图谱", "新闻1"], ["图谱", "新闻1"], ["图谱"], [], ["新闻1"]],
-        expected_refusal=[False, False, False, False, True, True],
+        completions=[
+            perfect,
+            wrapped,
+            fabricated_cite,
+            missing_field,
+            proper_refusal,
+            fullwidth_quote_refusal,
+            wrong_source_type,
+            missing_req_type,
+        ],
+        valid_source_ids=[
+            ["图谱", "新闻1"],
+            ["图谱", "新闻1"],
+            ["图谱", "新闻1"],
+            ["图谱"],
+            [],
+            ["新闻1"],
+            ["图谱", "新闻1"],
+            ["图谱", "百科1", "新闻1"],
+        ],
+        expected_refusal=[False, False, False, False, True, True, False, False],
+        required_source_types=[
+            ["knowledge_graph", "news"],
+            None,
+            None,
+            None,
+            None,
+            None,
+            ["knowledge_graph", "news"],
+            ["knowledge_graph", "maritime_fact", "news"],
+        ],
     )
     print("GRPO Reward Unit Test Scores:", scores)
     assert scores[0] == 1.0, f"Expected 1.0, got {scores[0]}"
@@ -148,6 +234,8 @@ def run_self_tests() -> None:
     assert scores[3] == 0.2, f"Expected 0.2, got {scores[3]}"
     assert scores[4] == 1.0, f"Expected 1.0, got {scores[4]}"
     assert scores[5] == 0.1, f"Expected 0.1, got {scores[5]}"
+    assert scores[6] == 0.85, f"Expected 0.85, got {scores[6]}"
+    assert scores[7] == 0.85, f"Expected 0.85, got {scores[7]}"
     print("[PASS] ShippingStructuredReward 所有单元测试通过！")
 
 

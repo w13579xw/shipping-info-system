@@ -95,3 +95,22 @@ python eval_structured.py --base-url http://127.0.0.1:8008/v1 --model shipping-a
 | **`DeepSeek API` (`1024+json_mode+enum`)** | **100.0%** | **100.0%** | **100.0%** | **100.0%** | **100.0%** | **1.0000** | 1811 ms |
 | **`SFT v2` (`max_in=3072`, 零兜底)** | **100.0%** | **100.0%** | **100.0%** | **100.0%** | **100.0%** | **1.0000** | 2084 ms |
 | **`SFT+GRPO v2` (`max_in=3072`, 零兜底)** | **100.0%** | **100.0%** | **100.0%** | **100.0%** | **100.0%** | **1.0000** | 2063 ms |
+
+## 7. 高难度对抗压测（`hard_test.jsonl`, `N=60`）与 v3 强化训练
+
+新增 4 类对抗压测集（多源冲突纠偏、强词汇重叠诱饵拒答、2400~3600 字符长三源综述、引用注入陷阱），`DeepSeek API (1024+json_mode+enum)` 在该集上暴露出真实长尾弱点（总全通过率 **`66.7%` / `0.9167`**，详见 [eval/BENCHMARK_REPORT.md](../eval/BENCHMARK_REPORT.md) 第 6 节）。
+
+3090 显存空闲后，可直接使用已预置的 `train_v3_hard.jsonl` / `grpo_train_v3_hard.jsonl`（632 条）在服务器上执行对比评测与 v3 抗注入后训练：
+
+```bash
+cd ~/shipping_post_train/post_train
+
+# 1. 本地已有模型在高难度压测集上基线测试（需空闲显存 >= 5.5 GiB）
+python eval_hard_benchmark.py --backend local --model ./output/merged_grpo_v2 --label "SFT+GRPO v2 (Hard Test)" --batch-size 2 --max-input-length 4096
+
+# 2. v3 抗注入+强干扰难例 SFT 与 GRPO 重训（需空闲显存 >= 13.5 GiB）
+MODEL_ID=/home/ez/.cache/modelscope/hub/models/Qwen/Qwen2.5-1.5B-Instruct \
+  DATASET=./data/train_v3_hard.jsonl MAX_LENGTH=3072 OUTPUT_DIR=./output/sft_v3_hard bash ./train_sft_3090.sh
+# 合并后接 GRPO v3：
+# SFT_MERGED_MODEL=./output/merged_sft_v3 DATASET=./data/grpo_train_v3_hard.jsonl MAX_LENGTH=3072 OUTPUT_DIR=./output/grpo_v3_hard bash ./train_grpo_3090.sh
+```
