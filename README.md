@@ -45,9 +45,9 @@ python manage.py runserver 0.0.0.0:8000
 - 仓库已提供瘦身版 [system/Dockerfile](system/Dockerfile)（~180MB）与 [system/render.yaml](system/render.yaml)。
 - Render 控制台连接仓库后选择 Blueprint（或手动设 Root Directory 为 `system`），配置 `OPENAI_API_KEY`（DeepSeek）及可选 `EMBEDDING_API_KEY` / `RERANK_API_KEY`（SiliconFlow）即可一键上线。
 
-## RTX 3090 后训练与评测
+## RTX 3090 后训练与全量评测
 
-- 后训练完整步骤见 [post_train/README.md](post_train/README.md)。
+- 后训练完整步骤见 [post_train/README.md](post_train/README.md)，完整检索与 4 模型对比数据见 [eval/BENCHMARK_REPORT.md](eval/BENCHMARK_REPORT.md)（`N=66` 盲测集：`Base` `0.4879` → `DeepSeek API` `0.8545` → `SFT` `0.9545` → **`SFT+GRPO` `0.9697`**）。
 - 检索对比评测：
   ```bash
   python eval/build_retrieval_benchmark.py

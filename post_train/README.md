@@ -80,13 +80,16 @@ python eval_local_gpu.py --model ./output/merged_grpo --label "SFT+GRPO (40 step
 python eval_structured.py --base-url http://127.0.0.1:8008/v1 --model shipping-agent-3b --api-key EMPTY --label "SFT+GRPO"
 ```
 
-### RTX 3090 (24GB) 实测结果（`Qwen2.5-1.5B-Instruct`，分组零泄漏盲测集 `N=66`）
+### RTX 3090 (24GB) 与云端对照实测结果（分组零泄漏盲测集 `N=66`）
 
-- **阶段一 · LoRA SFT**：`train=426` / `val=55`，`lora_rank=8`、`all-linear`（可训练参数 `9.23M / 0.5945%`），`54 steps`（`2 epochs`，耗时 `8m 26s`，峰值显存 `8.04 GiB`），`eval_loss` 降至 `0.0643`，`eval_token_acc` 达 `98.97%`。
+- 完整实验汇总见 [eval/BENCHMARK_REPORT.md](../eval/BENCHMARK_REPORT.md)。
+- **阶段一 · LoRA SFT**：`train=446`（截断过滤后有效 `426`）/ `val=58`（有效 `55`），`lora_rank=8`、`all-linear`（可训练参数 `9.23M / 0.5945%`），`54 steps`（`2 epochs`，耗时 `8m 26s`，峰值显存 `8.04 GiB`），`eval_loss` 降至 `0.0643`，`eval_token_acc` 达 `98.97%`。
 - **阶段二 · GRPO (RLVR)**：基于 `./output/merged_sft`，`grpo_train=446`，`4 维确定性规则奖励`（`grpo_reward.py`），`per_device_train_batch_size=4`、`gradient_accumulation_steps=4`、`num_generations=4`、`lr=5e-6`、`beta=0.001`、`40 steps`（耗时 `13m 44s`，峰值显存 `22.21 GiB`），奖励均值从前 5 步 `0.9837` 稳步收敛至末 5 步 `0.9875`（最高 `1.0`）。
+- **评测口径**：4 组均输入完全相同的 Prompt 并评估**单次裸输出**（无自修复重试、`temperature=0.0`/`do_sample=False`、`max_tokens=512`）。
 
 | 模型阶段 | JSON 合法率 | 纯 JSON 率 | Schema 合规率 | 引用忠实率 | 拒答准确率 | 综合得分 | 平均延迟 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `Base (Qwen2.5-1.5B-Instruct)` | 74.2% | 15.2% | 65.2% | 4.5% | 65.2% | 0.4879 | 899 ms |
+| `DeepSeek API (deepseek-chat)` | 93.9% | 93.9% | 83.3% | 83.3% | 83.3% | 0.8545 | 1489 ms |
 | `SFT` (54 steps) | 95.5% | 95.5% | 95.5% | 95.5% | 95.5% | 0.9545 | 1070 ms |
 | **`SFT+GRPO` (40 steps)** | **97.0%** | **97.0%** | **97.0%** | **97.0%** | **97.0%** | **0.9697** | 1112 ms |
