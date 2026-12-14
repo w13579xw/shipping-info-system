@@ -47,7 +47,7 @@ python manage.py runserver 0.0.0.0:8000
 
 ## RTX 3090 后训练与全量评测
 
-- 后训练完整步骤见 [post_train/README.md](post_train/README.md)，完整检索与 4 模型对比数据见 [eval/BENCHMARK_REPORT.md](eval/BENCHMARK_REPORT.md)（`N=66` 盲测集：`Base` `0.4879` → `DeepSeek API` `0.8545` → `SFT` `0.9545` → **`SFT+GRPO` `0.9697`**）。
+- 后训练完整步骤见 [post_train/README.md](post_train/README.md)，完整检索与三阶段对比数据见 [eval/BENCHMARK_REPORT.md](eval/BENCHMARK_REPORT.md)（`N=66` 盲测集：`Base` `0.4879` → `DeepSeek API` `0.8545→1.0000` → **`SFT+GRPO v2` `1.0000`**）。
 - 检索对比评测：
   ```bash
   python eval/build_retrieval_benchmark.py

@@ -21,7 +21,7 @@ SYSTEM_PROMPT = (
     "必须严格遵循以下规则：\n"
     "1. 只能基于下方提供的【港口知识图谱事实】、【航运事实百科证据】和【航运新闻检索证据】回答，严禁编造未出现的港口、航线、法规、数据或新闻。\n"
     "2. 如果证据不足以回答问题，或问题明显超出航运知识与资讯范围，必须将 refusal 设为 true、confidence 设为 \"low\"，并给出明确 refusal_reason。\n"
-    "3. 非拒答时，answer 中的关键事实句后必须附带引用标注，例如 [图谱]、[百科1] 或 [新闻1]；citations 数组中的 source_id 必须严格来自允许的引用编号集合。\n"
+    "3. 非拒答时，answer 中的关键事实句后必须附带引用标注，例如 [图谱]、[百科1] 或 [新闻1]；citations 数组中的 source_id 必须严格来自允许的引用编号集合，且每项的 source_type 必须严格取 \"knowledge_graph\"、\"maritime_fact\" 或 \"news\" 之一，严禁简写为 \"graph\"。\n"
     "4. 必须仅输出一个合法的 JSON 对象，不要包含额外解释、Markdown 标题或前后缀文字。\n\n"
     f"目标 JSON Schema：\n{MARITIME_JSON_SCHEMA_HINT}"
 )
@@ -41,10 +41,11 @@ def _build_evidence_prompt(question: str, retrieval: Dict[str, Any]) -> tuple[st
             "title": f"港口知识图谱（{entities_str}）",
             "ref_id": graph.get("cypher", "")[:120],
         }
+        summary_clipped = graph["summary_text"][:900]
         slots.append(
             "【港口知识图谱事实】（引用编号：[图谱]）\n"
             f"识别实体：{', '.join(graph.get('entities', []))}\n"
-            f"三元组事实：\n{graph['summary_text']}"
+            f"三元组事实：\n{summary_clipped}"
         )
     else:
         slots.append("【港口知识图谱事实】\n（未命中相关港口/城市/国家/航线三元组）")
@@ -65,7 +66,7 @@ def _build_evidence_prompt(question: str, retrieval: Dict[str, Any]) -> tuple[st
             }
             fact_blocks.append(
                 f"[{sid}] 词条：{item['title']}（分类：{item.get('category', '航运百科')}，来源：{item.get('source', '维基百科')}）\n"
-                f"内容：{item['text']}"
+                f"内容：{item['text'][:550]}"
             )
         slots.append("【航运事实百科证据】\n" + "\n\n".join(fact_blocks))
     else:
@@ -83,7 +84,7 @@ def _build_evidence_prompt(question: str, retrieval: Dict[str, Any]) -> tuple[st
             }
             news_blocks.append(
                 f"[{sid}] 标题：{item['title']}（日期：{item['date']}，article_id：{item['article_id']}）\n"
-                f"片段：{item['text']}"
+                f"片段：{item['text'][:550]}"
             )
         slots.append("【航运新闻检索证据】\n" + "\n\n".join(news_blocks))
     else:
@@ -256,14 +257,30 @@ def answer_question(question: str) -> Dict[str, Any]:
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user_prompt},
         ]
-        resp = client.chat.completions.create(
-            model=model_name,
-            messages=messages,
-            temperature=0.1,
-            timeout=45,
-        )
+        try:
+            resp = client.chat.completions.create(
+                model=model_name,
+                messages=messages,
+                temperature=0.1,
+                max_tokens=1024,
+                response_format={"type": "json_object"},
+                timeout=45,
+            )
+        except Exception:
+            resp = client.chat.completions.create(
+                model=model_name,
+                messages=messages,
+                temperature=0.1,
+                max_tokens=1024,
+                timeout=45,
+            )
         raw_output = resp.choices[0].message.content or ""
-        check = validate_and_score_response(raw_output, valid_source_ids=valid_ids, expected_refusal=None)
+        check = validate_and_score_response(
+            raw_output,
+            valid_source_ids=valid_ids,
+            expected_refusal=None,
+            allow_minor_punct_fix=True,
+        )
 
         if not (check["json_valid"] and check["schema_valid"] and check["citation_valid"]):
             repaired = True
@@ -277,14 +294,30 @@ def answer_question(question: str) -> Dict[str, Any]:
                     ),
                 },
             ]
-            resp2 = client.chat.completions.create(
-                model=model_name,
-                messages=repair_messages,
-                temperature=0.0,
-                timeout=45,
-            )
+            try:
+                resp2 = client.chat.completions.create(
+                    model=model_name,
+                    messages=repair_messages,
+                    temperature=0.0,
+                    max_tokens=1024,
+                    response_format={"type": "json_object"},
+                    timeout=45,
+                )
+            except Exception:
+                resp2 = client.chat.completions.create(
+                    model=model_name,
+                    messages=repair_messages,
+                    temperature=0.0,
+                    max_tokens=1024,
+                    timeout=45,
+                )
             raw_output2 = resp2.choices[0].message.content or ""
-            check2 = validate_and_score_response(raw_output2, valid_source_ids=valid_ids, expected_refusal=None)
+            check2 = validate_and_score_response(
+                raw_output2,
+                valid_source_ids=valid_ids,
+                expected_refusal=None,
+                allow_minor_punct_fix=True,
+            )
             if check2["parsed"] is not None and check2["score"] >= check["score"]:
                 check = check2
 

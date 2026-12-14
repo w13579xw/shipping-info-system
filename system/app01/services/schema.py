@@ -56,10 +56,16 @@ def extract_json_object(raw_text: str) -> Optional[str]:
     return None
 
 
+def _fix_trailing_cn_quotes(json_str: str) -> str:
+    """仅安全修复字符串结束位置误写为中文全角右引号 `”` 的 JSON 结构边界。"""
+    return re.sub(r"”(\s*[,}\]])", r'"\1', json_str)
+
+
 def validate_and_score_response(
     raw_text: str,
     valid_source_ids: Set[str],
     expected_refusal: Optional[bool] = None,
+    allow_minor_punct_fix: bool = False,
 ) -> Dict[str, Any]:
     """
     校验模型输出并返回 4 维结构化校验结果与总分（0.0 ~ 1.0）。
@@ -86,15 +92,32 @@ def validate_and_score_response(
         if not isinstance(payload, dict):
             raise ValueError("JSON 根节点必须为对象")
     except Exception as exc:
-        return {
-            "json_valid": False,
-            "schema_valid": False,
-            "citation_valid": False,
-            "refusal_valid": False,
-            "score": 0.0,
-            "error": f"JSON 解析失败: {exc}",
-            "parsed": None,
-        }
+        if allow_minor_punct_fix:
+            try:
+                fixed = _fix_trailing_cn_quotes(json_str)
+                payload = json.loads(fixed)
+                if not isinstance(payload, dict):
+                    raise ValueError("JSON 根节点必须为对象")
+            except Exception:
+                return {
+                    "json_valid": False,
+                    "schema_valid": False,
+                    "citation_valid": False,
+                    "refusal_valid": False,
+                    "score": 0.0,
+                    "error": f"JSON 解析失败: {exc}",
+                    "parsed": None,
+                }
+        else:
+            return {
+                "json_valid": False,
+                "schema_valid": False,
+                "citation_valid": False,
+                "refusal_valid": False,
+                "score": 0.0,
+                "error": f"JSON 解析失败: {exc}",
+                "parsed": None,
+            }
 
     try:
         parsed = MaritimeQAResponse.model_validate(payload)

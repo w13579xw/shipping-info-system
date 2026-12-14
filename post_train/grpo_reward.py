@@ -63,8 +63,20 @@ class ShippingStructuredReward(ORM):
                 completion,
                 valid_source_ids=allowed_set,
                 expected_refusal=exp_ref,
+                allow_minor_punct_fix=False,
             )
             score = float(res["score"])
+
+            # 若严格解析失败但仅因中文右引号 `”}` 等轻微标点微瑕所致，给予 0.10 密集过渡奖励，引导 RL 拉回 ASCII 引号
+            if not res["json_valid"]:
+                res_soft = validate_and_score_response(
+                    completion,
+                    valid_source_ids=allowed_set,
+                    expected_refusal=exp_ref,
+                    allow_minor_punct_fix=True,
+                )
+                if res_soft["json_valid"]:
+                    score = 0.10
 
             # 若输出不是纯 JSON 对象（含多余前后缀文字），施加轻微格式惩罚鼓励纯 JSON 输出
             stripped = (completion or "").strip()
@@ -119,11 +131,15 @@ def run_self_tests() -> None:
         },
         ensure_ascii=False,
     )
+    fullwidth_quote_refusal = (
+        '{"answer": "抱歉，当前检索库中无相关依据。", "citations": [], "entities": [], '
+        '"confidence": "low", "refusal": true, "refusal_reason": "问题属于“一般翻译”。”}'
+    )
 
     scores = reward_fn(
-        completions=[perfect, wrapped, fabricated_cite, missing_field, proper_refusal],
-        valid_source_ids=[["图谱", "新闻1"], ["图谱", "新闻1"], ["图谱", "新闻1"], ["图谱"], []],
-        expected_refusal=[False, False, False, False, True],
+        completions=[perfect, wrapped, fabricated_cite, missing_field, proper_refusal, fullwidth_quote_refusal],
+        valid_source_ids=[["图谱", "新闻1"], ["图谱", "新闻1"], ["图谱", "新闻1"], ["图谱"], [], ["新闻1"]],
+        expected_refusal=[False, False, False, False, True, True],
     )
     print("GRPO Reward Unit Test Scores:", scores)
     assert scores[0] == 1.0, f"Expected 1.0, got {scores[0]}"
@@ -131,6 +147,7 @@ def run_self_tests() -> None:
     assert scores[2] == 0.7, f"Expected 0.7, got {scores[2]}"
     assert scores[3] == 0.2, f"Expected 0.2, got {scores[3]}"
     assert scores[4] == 1.0, f"Expected 1.0, got {scores[4]}"
+    assert scores[5] == 0.1, f"Expected 0.1, got {scores[5]}"
     print("[PASS] ShippingStructuredReward 所有单元测试通过！")
 
 

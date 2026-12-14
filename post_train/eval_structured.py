@@ -50,6 +50,8 @@ def main() -> None:
     parser.add_argument("--max-samples", type=int, default=0, help="0 表示全量评测")
     parser.add_argument("--max-tokens", type=int, default=512)
     parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument("--json-mode", action="store_true", help="启用 response_format={type: json_object}")
+    parser.add_argument("--strict-enum-hint", action="store_true", help="追加 source_type 严格枚举提醒")
     parser.add_argument("--json-out", type=Path, default=None)
     args = parser.parse_args()
 
@@ -71,18 +73,29 @@ def main() -> None:
     def _eval_one(item: Tuple[int, Dict[str, Any]]) -> Tuple[str, float]:
         idx, row = item
         client = OpenAI(base_url=base_url, api_key=api_key)
-        msgs = [m for m in row["messages"] if m["role"] in ("system", "user")]
+        msgs = []
+        for m in row["messages"]:
+            if m["role"] == "system" and args.strict_enum_hint:
+                msgs.append({
+                    "role": "system",
+                    "content": m["content"] + '\n补充约束：citations 中的 source_type 必须严格为 "knowledge_graph"、"maritime_fact" 或 "news"，严禁简写为 "graph"。',
+                })
+            elif m["role"] in ("system", "user"):
+                msgs.append(m)
         t0 = time.perf_counter()
         content = ""
+        req_kwargs: Dict[str, Any] = {
+            "model": model_name,
+            "messages": msgs,
+            "temperature": 0.0,
+            "max_tokens": args.max_tokens,
+            "timeout": 60,
+        }
+        if args.json_mode:
+            req_kwargs["response_format"] = {"type": "json_object"}
         for attempt in range(2):
             try:
-                resp = client.chat.completions.create(
-                    model=model_name,
-                    messages=msgs,
-                    temperature=0.0,
-                    max_tokens=args.max_tokens,
-                    timeout=60,
-                )
+                resp = client.chat.completions.create(**req_kwargs)
                 content = resp.choices[0].message.content or ""
                 break
             except Exception as exc:

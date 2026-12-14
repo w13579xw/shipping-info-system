@@ -5,9 +5,15 @@ set -euo pipefail
 
 SFT_MERGED_MODEL="${SFT_MERGED_MODEL:-./output/merged_sft}"
 OUTPUT_DIR="${OUTPUT_DIR:-./output/grpo_qwen25_1_5b}"
+DATASET="${DATASET:-./data/grpo_train.jsonl}"
 USE_VLLM="${USE_VLLM:-false}"
 SWIFT_BIN="${SWIFT_BIN:-swift}"
 MAX_STEPS="${MAX_STEPS:-40}"
+MAX_LENGTH="${MAX_LENGTH:-2560}"
+BATCH_SIZE="${BATCH_SIZE:-4}"
+GRAD_ACCUM="${GRAD_ACCUM:-4}"
+NUM_GEN="${NUM_GEN:-4}"
+TEMPERATURE="${TEMPERATURE:-0.9}"
 
 VLLM_ARGS=()
 if [ "${USE_VLLM}" = "true" ]; then
@@ -29,21 +35,21 @@ CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}" \
   --lora_rank 8 \
   --lora_alpha 32 \
   --target_modules all-linear \
-  --dataset ./data/grpo_train.jsonl \
+  --dataset "${DATASET}" \
   --external_plugins ./grpo_reward.py \
   --reward_funcs shipping_structured_reward \
   "${VLLM_ARGS[@]}" \
   --torch_dtype bfloat16 \
   --num_train_epochs 1 \
   --max_steps "${MAX_STEPS}" \
-  --per_device_train_batch_size 4 \
-  --gradient_accumulation_steps 4 \
-  --num_generations 4 \
+  --per_device_train_batch_size "${BATCH_SIZE}" \
+  --gradient_accumulation_steps "${GRAD_ACCUM}" \
+  --num_generations "${NUM_GEN}" \
   --learning_rate 5e-6 \
   --beta 0.001 \
-  --max_length 1536 \
+  --max_length "${MAX_LENGTH}" \
   --max_completion_length 512 \
-  --temperature 0.9 \
+  --temperature "${TEMPERATURE}" \
   --gradient_checkpointing true \
   --save_steps 20 \
   --save_total_limit 3 \
