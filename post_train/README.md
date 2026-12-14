@@ -1,0 +1,77 @@
+# 航运结构化问答后训练指南（RTX 3090 24GB · Ubuntu 22.04）
+
+本目录基于 **MS-SWIFT + LoRA SFT + GRPO (RLVR) + vLLM** 构建航运结构化输出后训练闭环，与线上系统共用同一套 [Pydantic Schema](../system/app01/services/schema.py)。
+
+## 1. 训练数据构造（已完成规则基线版，支持分组防泄漏）
+
+```bash
+python post_train/build_sft_dataset.py --mode rule
+```
+
+产出 `post_train/data/`：
+- `train.jsonl` / `val.jsonl`：SFT 训练与验证集（严格按文章/国家分组切分，零泄漏）
+- `grpo_train.jsonl`：带 `valid_source_ids` 与 `expected_refusal` 标注的 GRPO 强化学习集
+- `test.jsonl`：独立盲测集
+
+## 2. 3090 Ubuntu 22.04 环境准备
+
+```bash
+conda create -n shipping-train python=3.11 -y
+conda activate shipping-train
+pip install "ms-swift[llm]" vllm pydantic openai
+```
+
+## 3. 阶段一：LoRA 指令微调（SFT）
+
+```bash
+cd post_train
+bash train_sft_3090.sh
+```
+
+合并 SFT LoRA 权重作为 GRPO 起点：
+
+```bash
+BASE_OR_MERGED=Qwen/Qwen2.5-3B-Instruct \
+ADAPTER_DIR=./output/sft_qwen25_3b/vx-xxx/checkpoint-xxx \
+MERGED_DIR=./output/merged_sft \
+bash merge_and_deploy_vllm.sh merge
+```
+
+## 4. 阶段二：GRPO 结构化规则奖励对齐（RLVR）
+
+核心奖励插件 `grpo_reward.py`（满分 `1.0`）：
+- **JSON 合法性（0.20）** + **Schema 合规性（0.25）** + **引用编号真实无幻觉（0.30）** + **拒答边界准确性（0.25）**（带多余前后缀文字扣 `0.10`）。
+
+```bash
+# 先跑单元测试确认奖励逻辑
+python grpo_reward.py
+
+# 启动单卡 3090 GRPO 训练（colocate vLLM 省显存模式）
+bash train_grpo_3090.sh
+```
+
+## 5. 合并最终模型、vLLM 上线并回接 Web 系统
+
+```bash
+BASE_OR_MERGED=./output/merged_sft \
+ADAPTER_DIR=./output/grpo_qwen25_3b/vx-xxx/checkpoint-xxx \
+MERGED_DIR=./output/final_shipping_agent \
+bash merge_and_deploy_vllm.sh merge
+
+# 启动 OpenAI 兼容服务（端口 8008）
+bash merge_and_deploy_vllm.sh deploy
+```
+
+在 `system/.env` 中将生成端点指向你的 3090 vLLM 服务即可在线体验微调模型：
+
+```env
+OPENAI_BASE_URL=http://<3090服务器IP>:8008/v1
+OPENAI_MODEL=shipping-agent-3b
+OPENAI_API_KEY=EMPTY
+```
+
+## 6. Base vs SFT vs GRPO 对比评测
+
+```bash
+python eval_structured.py --base-url http://127.0.0.1:8008/v1 --model shipping-agent-3b --api-key EMPTY --label "SFT+GRPO"
+```

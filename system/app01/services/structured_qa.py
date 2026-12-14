@@ -1,0 +1,349 @@
+# -*- coding: utf-8 -*-
+"""
+结构化生成 + Pydantic Schema 校验 + 报错自修复 + 无 Key 演示降级服务
+支持三类权威证据源：港口知识图谱（[图谱]）、航运事实百科（[百科N]）、航运新闻（[新闻N]）
+"""
+
+import os
+import time
+from typing import Any, Dict, List, Set
+
+from app01.services.hybrid_retriever import retrieve_multirecall
+from app01.services.schema import (
+    MARITIME_JSON_SCHEMA_HINT,
+    CitationItem,
+    MaritimeQAResponse,
+    validate_and_score_response,
+)
+
+SYSTEM_PROMPT = (
+    "你是专业的航运知识图谱、航运事实百科与航运资讯问答助手。\n"
+    "必须严格遵循以下规则：\n"
+    "1. 只能基于下方提供的【港口知识图谱事实】、【航运事实百科证据】和【航运新闻检索证据】回答，严禁编造未出现的港口、航线、法规、数据或新闻。\n"
+    "2. 如果证据不足以回答问题，或问题明显超出航运知识与资讯范围，必须将 refusal 设为 true、confidence 设为 \"low\"，并给出明确 refusal_reason。\n"
+    "3. 非拒答时，answer 中的关键事实句后必须附带引用标注，例如 [图谱]、[百科1] 或 [新闻1]；citations 数组中的 source_id 必须严格来自允许的引用编号集合。\n"
+    "4. 必须仅输出一个合法的 JSON 对象，不要包含额外解释、Markdown 标题或前后缀文字。\n\n"
+    f"目标 JSON Schema：\n{MARITIME_JSON_SCHEMA_HINT}"
+)
+
+
+def _build_evidence_prompt(question: str, retrieval: Dict[str, Any]) -> tuple[str, Set[str], Dict[str, Dict[str, str]]]:
+    valid_ids: Set[str] = set()
+    source_meta: Dict[str, Dict[str, str]] = {}
+    slots: List[str] = []
+
+    graph = retrieval["graph"]
+    if graph.get("hit") and graph.get("triples"):
+        valid_ids.add("图谱")
+        entities_str = "、".join(graph.get("entity_names", [])[:5]) or "港口知识图谱"
+        source_meta["图谱"] = {
+            "source_type": "knowledge_graph",
+            "title": f"港口知识图谱（{entities_str}）",
+            "ref_id": graph.get("cypher", "")[:120],
+        }
+        slots.append(
+            "【港口知识图谱事实】（引用编号：[图谱]）\n"
+            f"识别实体：{', '.join(graph.get('entities', []))}\n"
+            f"三元组事实：\n{graph['summary_text']}"
+        )
+    else:
+        slots.append("【港口知识图谱事实】\n（未命中相关港口/城市/国家/航线三元组）")
+
+    all_docs = retrieval.get("final_news", [])
+    fact_docs = [d for d in all_docs if d.get("doc_type") == "maritime_fact"]
+    news_docs = [d for d in all_docs if d.get("doc_type") != "maritime_fact"]
+
+    if fact_docs:
+        fact_blocks: List[str] = []
+        for item in fact_docs:
+            sid = item["source_id"]
+            valid_ids.add(sid)
+            source_meta[sid] = {
+                "source_type": "maritime_fact",
+                "title": item["title"],
+                "ref_id": item["article_id"],
+            }
+            fact_blocks.append(
+                f"[{sid}] 词条：{item['title']}（分类：{item.get('category', '航运百科')}，来源：{item.get('source', '维基百科')}）\n"
+                f"内容：{item['text']}"
+            )
+        slots.append("【航运事实百科证据】\n" + "\n\n".join(fact_blocks))
+    else:
+        slots.append("【航运事实百科证据】\n（未检索到相关航运事实百科切片）")
+
+    if news_docs:
+        news_blocks: List[str] = []
+        for item in news_docs:
+            sid = item["source_id"]
+            valid_ids.add(sid)
+            source_meta[sid] = {
+                "source_type": "news",
+                "title": item["title"],
+                "ref_id": item["article_id"],
+            }
+            news_blocks.append(
+                f"[{sid}] 标题：{item['title']}（日期：{item['date']}，article_id：{item['article_id']}）\n"
+                f"片段：{item['text']}"
+            )
+        slots.append("【航运新闻检索证据】\n" + "\n\n".join(news_blocks))
+    else:
+        slots.append("【航运新闻检索证据】\n（未检索到足够相关的航运新闻切片）")
+
+    user_prompt = (
+        f"用户问题：{question}\n"
+        f"允许使用的引用编号：{sorted(valid_ids) if valid_ids else '无（请拒答）'}\n\n"
+        + "\n\n".join(slots)
+    )
+    return user_prompt, valid_ids, source_meta
+
+
+def _build_retrieval_fallback(
+    question: str,
+    retrieval: Dict[str, Any],
+    source_meta: Dict[str, Dict[str, str]],
+    reason: str = "retrieval_only_mode",
+) -> MaritimeQAResponse:
+    """无 LLM Key 或调用失败时，用多路检索真实证据直接组装合规结构化回答。"""
+    graph = retrieval["graph"]
+    all_docs = retrieval.get("final_news", [])
+    fact_docs = [d for d in all_docs if d.get("doc_type") == "maritime_fact"]
+    news_docs = [d for d in all_docs if d.get("doc_type") != "maritime_fact"]
+    citations: List[CitationItem] = []
+    parts: List[str] = []
+    entities: List[str] = list(graph.get("entity_names", []))
+
+    if graph.get("hit") and graph.get("triples"):
+        triple_samples = [
+            f"{t['subject']}（{t['predicate']}）{t['object']}"
+            for t in graph["triples"][:8]
+        ]
+        parts.append("知识图谱检索结果显示：" + "；".join(triple_samples) + " [图谱]。")
+        meta = source_meta["图谱"]
+        citations.append(
+            CitationItem(
+                source_id="图谱",
+                source_type="knowledge_graph",
+                title=meta["title"],
+                ref_id=meta["ref_id"],
+            )
+        )
+
+    if fact_docs:
+        fact_lines: List[str] = []
+        for item in fact_docs[:3]:
+            sid = item["source_id"]
+            snippet = item["text"].replace("\n", " ")[:120]
+            fact_lines.append(f"《{item['title']}》（{item.get('category', '航运百科')}）：{snippet}… [{sid}]")
+            citations.append(
+                CitationItem(
+                    source_id=sid,
+                    source_type="maritime_fact",
+                    title=item["title"],
+                    ref_id=item["article_id"],
+                )
+            )
+        parts.append("权威航运事实百科：\n" + "\n".join(f"- {ln}" for ln in fact_lines))
+
+    if news_docs:
+        news_lines: List[str] = []
+        for item in news_docs[:3]:
+            sid = item["source_id"]
+            snippet = item["text"].replace("\n", " ")[:120]
+            news_lines.append(f"《{item['title']}》（{item['date']}）提到：{snippet}… [{sid}]")
+            citations.append(
+                CitationItem(
+                    source_id=sid,
+                    source_type="news",
+                    title=item["title"],
+                    ref_id=item["article_id"],
+                )
+            )
+        parts.append("相关航运资讯摘要：\n" + "\n".join(f"- {ln}" for ln in news_lines))
+
+    if not parts:
+        return MaritimeQAResponse(
+            answer="抱歉，当前航运知识图谱、事实百科与航运新闻库中未检索到与该问题直接相关的依据，无法给出可靠回答。",
+            citations=[],
+            entities=[],
+            confidence="low",
+            refusal=True,
+            refusal_reason="知识图谱未命中且多路检索最高相关性低于安全阈值。",
+        )
+
+    note = "（当前为多路检索直出模式，配置 OPENAI_API_KEY 或 vLLM 后将自动生成深度综合总结）" if reason == "no_api_key" else ""
+    answer_text = "\n\n".join(parts) + (f"\n\n{note}" if note else "")
+    return MaritimeQAResponse(
+        answer=answer_text,
+        citations=citations,
+        entities=entities[:8],
+        confidence="high" if ((graph.get("hit") or fact_docs) and news_docs) or fact_docs else "medium",
+        refusal=False,
+        refusal_reason="",
+    )
+
+
+def answer_question(question: str) -> Dict[str, Any]:
+    """执行多路召回 + 结构化生成 + Schema 校验/自修复，返回答案与全链路白盒追踪。"""
+    t_total = time.perf_counter()
+    retrieval = retrieve_multirecall(question)
+    user_prompt, valid_ids, source_meta = _build_evidence_prompt(question, retrieval)
+
+    # 1. 证据不足前置安全拒答
+    if not retrieval["evidence_sufficient"]:
+        refusal_obj = MaritimeQAResponse(
+            answer="抱歉，当前航运知识图谱、事实百科与航运新闻库中未检索到与您问题直接相关的依据，为避免模型幻觉，已拒答该问题。",
+            citations=[],
+            entities=retrieval["graph"].get("entity_names", []),
+            confidence="low",
+            refusal=True,
+            refusal_reason="图谱未命中目标实体且多路检索相关性低于阈值。",
+        )
+        retrieval["trace"]["timings_ms"]["generation"] = 0.0
+        retrieval["trace"]["timings_ms"]["total"] = round((time.perf_counter() - t_total) * 1000, 2)
+        return {
+            "structured": refusal_obj.model_dump(),
+            "validation": {
+                "json_valid": True,
+                "schema_valid": True,
+                "citation_valid": True,
+                "refusal_valid": True,
+                "repaired": False,
+                "mode": "pre_retrieval_refusal",
+            },
+            "trace": retrieval["trace"],
+            "evidence": {
+                "graph": retrieval["graph"],
+                "news": retrieval["final_news"],
+            },
+        }
+
+    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    base_url = os.getenv("OPENAI_BASE_URL", "https://api.deepseek.com").strip()
+    model_name = os.getenv("OPENAI_MODEL", "deepseek-chat").strip()
+
+    # 2. 无 API Key 时走纯净检索演示降级
+    if not api_key:
+        fallback = _build_retrieval_fallback(question, retrieval, source_meta, reason="no_api_key")
+        retrieval["trace"]["timings_ms"]["generation"] = 0.0
+        retrieval["trace"]["timings_ms"]["total"] = round((time.perf_counter() - t_total) * 1000, 2)
+        return {
+            "structured": fallback.model_dump(),
+            "validation": {
+                "json_valid": True,
+                "schema_valid": True,
+                "citation_valid": True,
+                "refusal_valid": True,
+                "repaired": False,
+                "mode": "retrieval_only_no_key",
+            },
+            "trace": retrieval["trace"],
+            "evidence": {
+                "graph": retrieval["graph"],
+                "news": retrieval["final_news"],
+            },
+        }
+
+    # 3. 调用 OpenAI 兼容模型（DeepSeek 或 3090 vLLM 微调模型）+ 结构化校验与 1 次自修复
+    t_gen = time.perf_counter()
+    repaired = False
+    mode_tag = f"llm:{model_name}"
+
+    try:
+        from openai import OpenAI
+
+        client = OpenAI(api_key=api_key, base_url=base_url)
+        messages = [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": user_prompt},
+        ]
+        resp = client.chat.completions.create(
+            model=model_name,
+            messages=messages,
+            temperature=0.1,
+            timeout=45,
+        )
+        raw_output = resp.choices[0].message.content or ""
+        check = validate_and_score_response(raw_output, valid_source_ids=valid_ids, expected_refusal=None)
+
+        if not (check["json_valid"] and check["schema_valid"] and check["citation_valid"]):
+            repaired = True
+            repair_messages = messages + [
+                {"role": "assistant", "content": raw_output},
+                {
+                    "role": "user",
+                    "content": (
+                        f"你的上一次 JSON 输出未通过校验：{check['error']}。\n"
+                        f"请严格按目标 JSON Schema 修复并仅输出合法 JSON，只能使用引用编号 {sorted(valid_ids)}。"
+                    ),
+                },
+            ]
+            resp2 = client.chat.completions.create(
+                model=model_name,
+                messages=repair_messages,
+                temperature=0.0,
+                timeout=45,
+            )
+            raw_output2 = resp2.choices[0].message.content or ""
+            check2 = validate_and_score_response(raw_output2, valid_source_ids=valid_ids, expected_refusal=None)
+            if check2["parsed"] is not None and check2["score"] >= check["score"]:
+                check = check2
+
+        if check["parsed"] is not None:
+            parsed_obj: MaritimeQAResponse = check["parsed"]
+            cleaned_citations: List[CitationItem] = []
+            for c in parsed_obj.citations:
+                if c.source_id in source_meta:
+                    m = source_meta[c.source_id]
+                    cleaned_citations.append(
+                        CitationItem(
+                            source_id=c.source_id,
+                            source_type=m["source_type"],  # type: ignore[arg-type]
+                            title=m["title"],
+                            ref_id=m["ref_id"],
+                        )
+                    )
+            parsed_obj.citations = cleaned_citations
+            structured_dict = parsed_obj.model_dump()
+            validation_info = {
+                "json_valid": check["json_valid"],
+                "schema_valid": check["schema_valid"],
+                "citation_valid": check["citation_valid"],
+                "refusal_valid": check["refusal_valid"],
+                "repaired": repaired,
+                "mode": mode_tag,
+            }
+        else:
+            fallback = _build_retrieval_fallback(question, retrieval, source_meta, reason="llm_schema_fallback")
+            structured_dict = fallback.model_dump()
+            validation_info = {
+                "json_valid": False,
+                "schema_valid": False,
+                "citation_valid": True,
+                "refusal_valid": True,
+                "repaired": repaired,
+                "mode": "retrieval_fallback_after_invalid_json",
+            }
+    except Exception:
+        fallback = _build_retrieval_fallback(question, retrieval, source_meta, reason="llm_error_fallback")
+        structured_dict = fallback.model_dump()
+        validation_info = {
+            "json_valid": True,
+            "schema_valid": True,
+            "citation_valid": True,
+            "refusal_valid": True,
+            "repaired": False,
+            "mode": "retrieval_fallback_on_api_error",
+        }
+
+    retrieval["trace"]["timings_ms"]["generation"] = round((time.perf_counter() - t_gen) * 1000, 2)
+    retrieval["trace"]["timings_ms"]["total"] = round((time.perf_counter() - t_total) * 1000, 2)
+
+    return {
+        "structured": structured_dict,
+        "validation": validation_info,
+        "trace": retrieval["trace"],
+        "evidence": {
+            "graph": retrieval["graph"],
+            "news": retrieval["final_news"],
+        },
+    }

@@ -36,7 +36,7 @@ SECRET_KEY = os.getenv(
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.getenv('DJANGO_DEBUG', 'True').lower() in ('true', '1', 'yes')
 
-ALLOWED_HOSTS = [h.strip() for h in os.getenv('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',') if h.strip()]
+ALLOWED_HOSTS = [h.strip() for h in os.getenv('DJANGO_ALLOWED_HOSTS', '*').split(',') if h.strip()]
 
 # Application definition
 
@@ -59,10 +59,8 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
-    # 自定义的中间件
-    # 'app01.middleware.auth.M3',
-    # 'app01.middleware.auth.M2',
-    'app01.middleware.auth.M1',
+    # 免登录演示版：默认关闭登录拦截中间件
+    # 'app01.middleware.auth.M1',
 ]
 
 ROOT_URLCONF = 'myProject.urls'
@@ -89,9 +87,8 @@ WSGI_APPLICATION = 'myProject.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/3.2/ref/settings/#databases
 
-# 默认使用 MySQL（论文 / 线上 demo 使用的数据库）。
-# 如需零配置的 SQLite：设置环境变量 DB_ENGINE=django.db.backends.sqlite3。
-DB_ENGINE = os.getenv('DB_ENGINE', 'django.db.backends.mysql')
+# 轻量化默认使用内置 SQLite（零外部数据库运维）；亦可通过环境变量切换 MySQL
+DB_ENGINE = os.getenv('DB_ENGINE', 'django.db.backends.sqlite3')
 
 if DB_ENGINE.endswith('mysql'):
     # 使用 pymysql 作为 MySQLdb 的纯 Python 替代（Windows 下无需编译），
@@ -172,16 +169,26 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
 MEDIA_URL = "/media/"
 
-# OpenAI API配置（DeepSeek 兼容接口）
+# OpenAI / DeepSeek / vLLM 兼容接口配置
 OPENAI_API_KEY = os.getenv('OPENAI_API_KEY', '')
 OPENAI_BASE_URL = os.getenv('OPENAI_BASE_URL', 'https://api.deepseek.com')
+OPENAI_MODEL = os.getenv('OPENAI_MODEL', 'deepseek-chat')
 
-# Neo4j数据库配置
-NEO4J_URI = os.getenv('NEO4J_URI', 'bolt://localhost:7687')
+# Embedding & Rerank 配置（默认硅基流动 BGE-M3 + BGE-Reranker-v2-m3，无 Key 自动降级）
+EMBEDDING_API_KEY = os.getenv('EMBEDDING_API_KEY', '')
+EMBEDDING_BASE_URL = os.getenv('EMBEDDING_BASE_URL', 'https://api.siliconflow.cn/v1')
+EMBEDDING_MODEL = os.getenv('EMBEDDING_MODEL', 'BAAI/bge-m3')
+
+RERANK_API_KEY = os.getenv('RERANK_API_KEY', '')
+RERANK_BASE_URL = os.getenv('RERANK_BASE_URL', 'https://api.siliconflow.cn/v1')
+RERANK_MODEL = os.getenv('RERANK_MODEL', 'BAAI/bge-reranker-v2-m3')
+ENABLE_RERANK = os.getenv('ENABLE_RERANK', 'true')
+
+# 防刷限流配置
+QA_RATE_LIMIT_PER_HOUR = int(os.getenv('QA_RATE_LIMIT_PER_HOUR', '30'))
+QA_RATE_LIMIT_PER_DAY = int(os.getenv('QA_RATE_LIMIT_PER_DAY', '80'))
+
+# 可选 Neo4j 数据库配置（留空则纯内存图谱零延迟运行）
+NEO4J_URI = os.getenv('NEO4J_URI', '')
 NEO4J_USER = os.getenv('NEO4J_USER', 'neo4j')
 NEO4J_PASSWORD = os.getenv('NEO4J_PASSWORD', '')
-
-# MongoDB数据库配置
-MONGODB_URI = os.getenv('MONGODB_URI', 'mongodb://localhost:27017')
-MONGODB_NAME = os.getenv('MONGODB_NAME', 'news_db')
-MONGODB_COLLECTION = os.getenv('MONGODB_COLLECTION', 'news_collection')

@@ -27,5 +27,6 @@ local_settings.py
 .project
 .pydevproject
 
-# 忽略媒体文件
+# 忽略媒体文件与 collectstatic 输出
 media/
+staticfiles/

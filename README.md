@@ -1,237 +1,55 @@
-<p align="center">
-  <strong>简体中文</strong> | <a href="./README_EN.md">English</a>
-</p>
+# 融合知识图谱的航运信息问答与多路召回 RAG 系统（轻量上线 + 后训练闭环版）
 
-# 融合知识图谱的航运信息服务系统
+本项目在原有航运信息系统基础上重构为**零外部数据库、免登录直达、可长期免费部署上线**的轻量级 AI Agent / RAG 工程，聚焦 **航运知识图谱多路召回问答 + 航运新闻检索 + 模型后训练结构化输出对齐**。
 
-一个面向航运领域的综合信息管理系统，集成了**用户管理、管理员系统、航运问答（知识图谱 + 大模型）、船舶识别（YOLO 深度学习）、资讯查询与推荐（爬虫 + BM25 检索 + 个性化推荐）、数据可视化、论坛**等功能。
+## 核心架构
 
-> 本项目是一个 Django Web 项目，主程序位于 [`system/`](system/) 目录，各功能模块的开发源码位于 `模块/` 目录。
-
----
-
-## 功能特性
-
-| 模块 | 说明 | 对应论文章节 |
-| --- | --- | --- |
-| 航运问答 | 基于 Neo4j 港口知识图谱 + DeepSeek 大模型的自然语言问答 | 第 2 章 |
-| 船舶识别 | 上传图片，使用 YOLO 模型识别船舶类型（货船/航母/邮轮/油轮/军舰） | 第 3 章 |
-| 资讯查询与推荐 | MongoDB 存储，支持分页、关键字检索、BM25 全文检索、热门推荐、个性化推荐 | 第 4 章 |
-| 用户系统 | 注册、登录（含图形验证码）、个人信息管理、Session 会话 | 第 5 章 |
-| 管理员系统 | 管理员登录、增删改查、重置密码、权限中间件控制 | 第 5 章 |
-| 数据可视化 | ECharts 图表展示模块访问量、用户统计、活跃度时段分布 | 第 5 章 |
-| 论坛 | 发帖、评论、按热度/时间排序、权限控制 | 第 5 章 |
+1. **并行三路召回 + RRF 融合 + BGE-Reranker 精排**：
+   - **路 1 · 港口知识图谱**（`system/app01/services/port_kg.py`）：基于 `port_data.json`（3,322 条记录，5 类实体、4 类关系）构建零延迟内存图谱，支持中英文/UNLOCODE 归一化与只读等价 Cypher 生成（亦可选接 Neo4j）。
+   - **路 2 · BM25 稀疏检索**（`system/app01/utils/bm25.py`）：预构建 `MixedLanguageBM25` 索引（覆盖 `320` 篇航运新闻 + `69` 篇维基权威航运事实百科，共 `1,500` 个语义块），服务启动秒级加载，精准命中船司、港口、运价指数及海事术语。
+   - **路 3 · 持久化向量数据库**（`scripts/build_indices.py` + `news_store.py`）：基于 `BAAI/bge-m3` 构建 L2 归一化 `embeddings.npy`（`(1500, 1024)`，可选 FAISS），支持无字面关键词匹配的语义改写召回。
+   - **融合与精排**（`hybrid_retriever.py`）：RRF（$k=60$）+ `BAAI/bge-reranker-v2-m3`（无 Key 自动降级 RRF），独立标注 `[图谱]`、`[百科N]` 与 `[新闻N]` 证据编号。
+2. **结构化输出与校验自修复**（`structured_qa.py` + `schema.py`）：
+   - 强制 Pydantic Schema（`answer`, `citations`, `entities`, `confidence`, `refusal`, `refusal_reason`），校验 `[图谱]`/`[百科N]`/`[新闻N]` 引用真实性、超阈值自动拒答、失败自修复 1 次；无 API Key 时自动进入检索演示降级模式。
+3. **白盒追踪前端 & 防刷护栏**：
+   - 免登录双 Tab 界面（智能问答 + 航运新闻），提供 `5` 类一键示例（含纯向量语义复杂召回）、`yyyy/mm/dd` 日期检索与`仅按日期检索`模式、引用直跳新闻/百科弹窗详情（`/api/facts/<fact_id>`）、可折叠多路召回耗时与得分追踪面板，内置滑动窗口 IP 限流。
+4. **单卡 RTX 3090 后训练闭环**（`post_train/`）：
+   - 分组零泄漏 SFT 数据构造、MS-SWIFT LoRA SFT、4 维确定性 RLVR 规则奖励 GRPO（`grpo_reward.py`）、vLLM 部署对接与 Base/SFT/GRPO 对比评测。
 
 ---
 
-## 文档导航
-
-项目文档按论文章节拆分为多个子文档，每个模块单独介绍其设计思路、技术实现与运行方式：
-
-| 文档 | 内容 | 论文章节 |
-| --- | --- | --- |
-| [01 · 知识图谱问答系统](docs/01-知识图谱问答系统.md) | 港口知识图谱构建 + 自然语言问答（NER、意图识别、查询模板、大模型语义补全） | 第 2 章 |
-| [02 · 深度学习船舶图像检测](docs/02-船舶图像检测系统.md) | 船舶数据集构建 + YOLO 模型训练与检测 | 第 3 章 |
-| [03 · 资讯查询与推荐系统](docs/03-资讯查询与推荐系统.md) | 新闻爬虫 + BM25 全文检索 + 热门/个性化推荐 | 第 4 章 |
-| [04 · 系统设计与数据库设计](docs/04-系统设计与数据库.md) | 系统分层架构、功能模块划分、MySQL/MongoDB/Neo4j 数据库设计 | 第 5 章 |
-| [05 · 功能模块与界面展示](docs/05-功能模块与界面展示.md) | 各功能模块的使用说明与界面截图 | 第 5 章 |
-
----
-
-## 系统预览
-
-### 系统功能架构
-
-![系统功能架构](system/md_pic/system-architecture.jpg)
-
-### 数据库 ER 图
-
-![数据库 ER 图](system/md_pic/er-diagram.png)
-
-### 界面截图
-
-| 登录界面 | 管理员页面 | 用户管理 |
-| --- | --- | --- |
-| ![登录界面](system/md_pic/登陆界面.png) | ![管理员页面](system/md_pic/管理员页面.png) | ![用户管理](system/md_pic/用户管理界面.png) |
-
-| 数据可视化 | 新增用户 | 头像上传 |
-| --- | --- | --- |
-| ![数据图表](system/md_pic/echarts数据图表.png) | ![新增用户](system/md_pic/新增用户.png) | ![头像上传](system/md_pic/头像信息上传.png) |
-
-> 更多流程图（船舶检测流程、问答系统流程）与模块截图见各子文档。
-
----
-
-## 技术栈
-
-- **后端**：Django（Python）
-- **前端**：Bootstrap、ECharts、jQuery、Marked、highlight.js
-- **数据库**：
-  - **MySQL** —— 用户/管理员/论坛/访问记录等关系型数据（默认）
-  - **MongoDB** —— 新闻资讯数据（可选）
-  - **Neo4j** —— 港口知识图谱（可选）
-- **AI / 算法**：
-  - DeepSeek API（OpenAI 兼容接口）—— 问答大模型
-  - Ultralytics / YOLO —— 船舶目标检测
-  - BM25 + jieba / PyStemmer —— 新闻全文检索
-
----
-
-## 目录结构
-
-```
-系统/
-├── system/                     # Django 主项目（可运行的 Web 演示）
-│   ├── manage.py
-│   ├── myProject/              # 项目配置（settings / urls / wsgi / asgi）
-│   ├── app01/                  # 主应用（视图、模型、模板、静态资源、迁移）
-│   ├── media/                  # 用户上传的文件
-│   └── md_pic/                 # 系统截图（用于文档）
-│
-├── docs/                       # 按模块拆分的详细文档
-│   ├── 01-知识图谱问答系统.md
-│   ├── 02-船舶图像检测系统.md
-│   ├── 03-资讯查询与推荐系统.md
-│   ├── 04-系统设计与数据库.md
-│   └── 05-功能模块与界面展示.md
-│
-└── 模块/                        # 各功能模块的开发源码
-    ├── 新闻资讯爬取/             # 新闻爬虫脚本
-    ├── 港口信息爬取及构建知识图谱/ # 知识图谱构建脚本
-    ├── 问答系统/                # 问答系统原型
-    └── 系统ER图.png
-```
-
----
-
-## 快速开始（本地运行）
-
-### 1. 环境要求
-
-- Python 3.8+（推荐 3.10 / 3.11）
-- **MySQL 5.7 / 8.0**（关系型数据库，必选）
-
-**外部服务 MongoDB / Neo4j / DeepSeek 均为可选**，未配置时对应功能会自动降级（页面不会崩溃）：
-
-| 服务 | 用途 | 未配置时的表现 |
-| --- | --- | --- |
-| MySQL | 用户/管理员/论坛等关系型数据 | 必选，需先创建数据库 |
-| MongoDB | 新闻资讯数据 | 首页资讯数显示 0，新闻接口返回友好提示 |
-| Neo4j | 知识图谱问答 | 问答自动回退为大模型直接回答 |
-| DeepSeek API Key | 问答大模型 | 问答接口返回错误提示 |
-
-### 2. 创建 MySQL 数据库
-
-```sql
-CREATE DATABASE django DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
-```
-
-### 3. 安装依赖
+## 本地快速启动（独立 Conda 环境 `shipping-rag`）
 
 ```bash
+conda create -n shipping-rag python=3.11 -y
+conda activate shipping-rag
+pip install -r system/requirements.txt
+
+# 1. 可选：抓取最新航运新闻/权威海事百科并构建切片/BM25/向量索引（仓库已内置 320 篇新闻、69 篇海事百科与索引）
+python scripts/crawl_shipping_news.py --target 320
+python scripts/fetch_maritime_facts.py
+# 如需重算 BGE-M3 向量库，先在 system/.env 配置 EMBEDDING_API_KEY
+python scripts/build_indices.py
+
+# 2. 启动 Web 服务
 cd system
-pip install -r requirements.txt
-```
-
-> 数据库驱动使用 `pymysql`（纯 Python 实现，Windows 下无需编译）。若希望改用 `mysqlclient`，请自行安装并保持 `.env` 中 `DB_ENGINE` 不变。
-
-### 4. 配置环境变量（.env）
-
-复制示例配置文件并填入你自己的值：
-
-```bash
-cd system
-cp .env.example .env      # Linux / macOS
-# Windows 请用：copy .env.example .env
-```
-
-编辑 `.env`，填入 MySQL 连接信息（默认 `DB_ENGINE=mysql`），按需填入 MongoDB / Neo4j 连接信息和 DeepSeek API Key。
-
-### 5. 初始化数据库
-
-```bash
-cd system
+cp .env.example .env
 python manage.py migrate
+python manage.py runserver 0.0.0.0:8000
 ```
 
-迁移会自动创建一个管理员账号：**用户名 `Admin`，密码 `123`**。
+浏览器访问 `http://127.0.0.1:8000/` 即可体验。
 
-### 6. 准备数据（可选但推荐）
+## 免费云部署（Render / HF Spaces）
 
-- **新闻数据**：运行 `模块/新闻资讯爬取/` 下的爬虫，把新闻写入 MongoDB（库 `news_db`，集合 `news_collection`）。详见 [03 · 资讯查询与推荐系统](docs/03-资讯查询与推荐系统.md)。
-- **知识图谱数据**：运行 `模块/港口信息爬取及构建知识图谱/build_kg_utils.py`，将 `port_data.json` 导入 Neo4j。详见 [01 · 知识图谱问答系统](docs/01-知识图谱问答系统.md)。
+- 仓库已提供瘦身版 [system/Dockerfile](system/Dockerfile)（~180MB）与 [system/render.yaml](system/render.yaml)。
+- Render 控制台连接仓库后选择 Blueprint（或手动设 Root Directory 为 `system`），配置 `OPENAI_API_KEY`（DeepSeek）及可选 `EMBEDDING_API_KEY` / `RERANK_API_KEY`（SiliconFlow）即可一键上线。
 
-### 7. 启动
+## RTX 3090 后训练与评测
 
-```bash
-cd system
-python manage.py runserver
-```
-
-访问 http://127.0.0.1:8000/
-
----
-
-## Docker 一键启动（可选）
-
-项目提供了 `Dockerfile` 和 `docker-compose.yml`，可一键拉起 Django + MySQL + MongoDB + Neo4j 四个服务：
-
-```bash
-cd system
-cp .env.example .env   # 先准备环境变量（填入 MySQL 密码等）
-docker compose up --build
-```
-
-启动后访问 http://localhost:8000/，首次启动会自动执行数据库迁移。
-
-> 提示：镜像会安装 Ultralytics/PyTorch，体积较大、首次构建较慢；新闻数据和知识图谱数据仍需通过 `模块/` 下的脚本导入。
-
----
-
-## 默认账号
-
-| 角色 | 用户名 | 密码 |
-| --- | --- | --- |
-| 管理员 | `Admin` | `123` |
-
-普通用户可自行在「注册」页面创建。
-
----
-
-## 常见问题
-
-1. **验证码字体**：已内置多平台字体回退（Windows / Linux / macOS），一般无需配置；极端情况下会回退到 PIL 默认字体，不影响使用。
-2. **Neo4j 连接失败**：知识图谱问答会自动降级为大模型直接回答，不影响其他功能。如需完整的知识图谱问答，请确认已开启 Bolt 端口（默认 7687）并导入港口数据。
-3. **新闻显示为空**：确认 MongoDB 已启动且 `news_db.news_collection` 有数据（可用 `模块/新闻资讯爬取/` 爬取）。
-4. **MySQL 连接失败**：确认 `.env` 中 `DB_NAME / DB_USER / DB_PASSWORD / DB_HOST / DB_PORT` 正确，且已执行 `CREATE DATABASE django`。
-
----
-
-## 可改进的点（Roadmap）
-
-### 安全
-
-- [ ] 密码改用 Django 内置的 `make_password` / `check_password`（PBKDF2），替代当前的 MD5 加盐，提升强度
-- [ ] 生产环境务必覆盖 `SECRET_KEY`、关闭 `DEBUG`、收紧 `ALLOWED_HOSTS`
-- [ ] 问答 / 船舶识别等接口补充 CSRF 校验与请求限流，防止被刷（消耗 API 费用 / 算力）
-- [ ] 知识图谱问答对 DeepSeek 生成的 Cypher 语句做校验 / 白名单，降低注入风险
-
-### 架构与可维护性
-
-- [ ] 视图层拆分出 service 层，当前业务逻辑与数据访问耦合较重
-- [ ] 船舶识别模型改为启动时全局加载一次并缓存，避免每次请求重新 `YOLO()` 加载
-- [ ] BM25 检索改为索引化 / 增量更新，避免每次全量加载所有新闻到内存
-- [ ] 前端 CDN 依赖（Bootstrap / ECharts / jQuery）本地化，兼容离线与内网环境
-- [ ] 补充单元测试（当前 `tests.py` 为空）
-
-### 功能
-
-- [ ] 新闻资讯支持更多筛选 / 排序条件与关键词高亮
-- [ ] 论坛增加分页、搜索、点赞等交互
-- [ ] 图片上传增加大小 / 类型校验
-- [ ] 问答支持多轮对话上下文
-
-### 部署
-
-- [ ] 生产环境为 MySQL 配置主从 / 备份策略
-- [ ] 船舶识别可拆分为独立推理服务，避免 PyTorch 拖大主应用镜像
+- 后训练完整步骤见 [post_train/README.md](post_train/README.md)。
+- 检索对比评测：
+  ```bash
+  python eval/build_retrieval_benchmark.py
+  python eval/run_retrieval_eval.py
+  ```

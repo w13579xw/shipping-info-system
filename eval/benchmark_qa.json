@@ -1,0 +1,362 @@
+[
+  {
+    "id": "eval_news_news_3f51a4f073",
+    "type": "news",
+    "query": "航运企业 航运市场的景气度回升，已开始体现在企业的利润表中 相关航运报道",
+    "gold_article_ids": [
+      "news_3f51a4f073"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_news_news_d914806d9d",
+    "type": "news",
+    "query": "马士基 全球领先的气泡减阻技术企业将分享工程与运营经验，助力航运业加速脱碳\n图片说明(从左至 相关航运报道",
+    "gold_article_ids": [
+      "news_d914806d9d"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_news_news_a6902313b6",
+    "type": "news",
+    "query": "霍尔木兹海峡 国际海事组织秘书长多明格斯2日在伦敦表示，该组织无法确认霍尔木兹海峡分道通航制水域内 相关航运报道",
+    "gold_article_ids": [
+      "news_a6902313b6"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_news_news_2ba4652bb6",
+    "type": "news",
+    "query": "台风 “烟花”路径或有变，强度逐渐增强\n今年第31号台风“烟花”(超强台风级)的中心今天( 相关航运报道",
+    "gold_article_ids": [
+      "news_2ba4652bb6"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_news_news_e94d23a07f",
+    "type": "news",
+    "query": "希腊 新船 近日，希腊干散货船东EuroDry宣布，在恒力重工追加订造第三艘82000载重吨Ka 相关航运报道",
+    "gold_article_ids": [
+      "news_e94d23a07f"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_news_news_ba0895d785",
+    "type": "news",
+    "query": "俄罗斯 乌克兰 据外媒的报道显示，乌克兰当局当地时间周三表示，一艘货船在黑海遭遇俄罗斯袭击，事故导致 相关航运报道",
+    "gold_article_ids": [
+      "news_ba0895d785"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_news_news_713a5978fc",
+    "type": "news",
+    "query": "美国 油轮 据外媒的报道显示，美国对与伊朗石油贸易相关的27家公司、6名个人和22艘船只实施了新 相关航运报道",
+    "gold_article_ids": [
+      "news_713a5978fc"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_news_news_aed2ea5a19",
+    "type": "news",
+    "query": "霍尔木兹海峡 看到前方发生爆炸时，这名油轮船长凭借多年航海经验迅速作出反应 相关航运报道",
+    "gold_article_ids": [
+      "news_aed2ea5a19"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_news_news_f6fe97b318",
+    "type": "news",
+    "query": "洲际船务 全球船舶管理行业的竞争格局，正发生新的变化 相关航运报道",
+    "gold_article_ids": [
+      "news_f6fe97b318"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_news_news_866aeac119",
+    "type": "news",
+    "query": "中资散货船 美军打击 美国中央司令部(CENTCOM)11月27日证实，一艘国际商船于稍早企图突破海上封锁 相关航运报道",
+    "gold_article_ids": [
+      "news_866aeac119"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_news_news_7e421a0a75",
+    "type": "news",
+    "query": "黑海 货船 据外媒的报道显示，过去两天，在保加利亚附近黑海海域，一艘液化气船和一艘杂货船分别沉没 相关航运报道",
+    "gold_article_ids": [
+      "news_7e421a0a75"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_news_news_d861a43048",
+    "type": "news",
+    "query": "油轮 游轮 据外媒的报道显示，美国新奥尔良市对上月早些时候发生的一起事故中的首批救援人员表示敬意 相关航运报道",
+    "gold_article_ids": [
+      "news_d861a43048"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_news_news_07a5bb1569",
+    "type": "news",
+    "query": "油轮 霍尔木兹海峡 据外媒的报道显示，英国海事贸易行动办公室(UKMTO)周六表示，一艘油轮在霍尔木兹海 相关航运报道",
+    "gold_article_ids": [
+      "news_07a5bb1569"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_news_news_8d1bd16f2d",
+    "type": "news",
+    "query": "马士基 加油 上周，在新加坡国际加油会议暨展览会 (SIBCON) 上，船用燃料乙醇成为了一系列讨 相关航运报道",
+    "gold_article_ids": [
+      "news_8d1bd16f2d"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_news_news_ba68a59dd7",
+    "type": "news",
+    "query": "海员 运毒 据联合早报的报道显示，印度尼西亚警方日前在北苏门答腊省附近海域截获一艘载有1.16公 相关航运报道",
+    "gold_article_ids": [
+      "news_ba68a59dd7"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_news_news_d8aefb061a",
+    "type": "news",
+    "query": "黑海 俄美乌下周将就乌克兰问题重启三方会谈 相关航运报道",
+    "gold_article_ids": [
+      "news_d8aefb061a"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_news_news_072e75932a",
+    "type": "news",
+    "query": "汇舸环保 12月7日晚间，香港证券及期货事务监察委员会(以下简称“香港证监会”)发布公告称，已 相关航运报道",
+    "gold_article_ids": [
+      "news_072e75932a"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_news_news_148ef9492d",
+    "type": "news",
+    "query": "台风 蔷琵 中央气象台10月22日6时继续发布台风蓝色预警：今年第30号台风“蔷琵”(超强台风级 相关航运报道",
+    "gold_article_ids": [
+      "news_148ef9492d"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_news_news_b6b507dfc5",
+    "type": "news",
+    "query": "商船遇袭 当地时间10月6日，欧盟委员会主席冯德莱恩在社交媒体发文表示，袭击民用船只的行为不可 相关航运报道",
+    "gold_article_ids": [
+      "news_b6b507dfc5"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_news_news_0452a0d2cb",
+    "type": "news",
+    "query": "事故 船员 10月19日，云南省公布楚雄“2.17”较大游乐船倾覆事故调查报告 相关航运报道",
+    "gold_article_ids": [
+      "news_0452a0d2cb"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_news_news_136701e171",
+    "type": "news",
+    "query": "上港集团 10月30日，上海国际港务集团股份有限公司(以下简称“上港集团”)发布《第三届董事会 相关航运报道",
+    "gold_article_ids": [
+      "news_136701e171"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_news_news_81e87a63c5",
+    "type": "news",
+    "query": "进博号 油轮 11月5日，在第九届中国国际进口博览会上，全球首艘“进博”号油轮，正式命名发布揭晓， 相关航运报道",
+    "gold_article_ids": [
+      "news_81e87a63c5"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_news_news_696b253db4",
+    "type": "news",
+    "query": "中交集团 刘起涛 据中央纪委国家监委驻国务院国资委纪检监察组、天津市纪委监委消息：日前，中央纪委国家监 相关航运报道",
+    "gold_article_ids": [
+      "news_696b253db4"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_news_news_a762cec130",
+    "type": "news",
+    "query": "霍尔木兹海峡 船舶遇袭 据外媒的报道显示，周五至周日，至少四艘船只在霍尔木兹海峡及其周边水域遭到袭击 相关航运报道",
+    "gold_article_ids": [
+      "news_a762cec130"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_news_news_ed9a399748",
+    "type": "news",
+    "query": "霍尔木兹海峡 在霍尔木兹海峡游泳时，刘易斯・皮尤向右侧换气，看见一艘遇袭的油轮冒着浓烟;向左侧换气 相关航运报道",
+    "gold_article_ids": [
+      "news_ed9a399748"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_news_news_e0b81387b0",
+    "type": "news",
+    "query": "台风 今年第26号台风“舒力基”(热带风暴级)于昨天(9月23日)夜间生成，今天早晨5点钟 相关航运报道",
+    "gold_article_ids": [
+      "news_e0b81387b0"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_news_news_ac296b472b",
+    "type": "news",
+    "query": "江苏海事局 马一意 10月8日，中央纪委国家监委网站发布消息，据中央纪委国家监委驻交通运输部纪检监察组、 相关航运报道",
+    "gold_article_ids": [
+      "news_ac296b472b"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_news_news_6cb26f709a",
+    "type": "news",
+    "query": "霍尔木兹海峡 当地时间15日晚，伊朗军队海军表示，稍早前，一艘油轮在霍尔木兹海峡以东触雷，随后起火 相关航运报道",
+    "gold_article_ids": [
+      "news_6cb26f709a"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_news_news_ddeba3fdb1",
+    "type": "news",
+    "query": "LNG运输船 全球小型液化天然气(LNG)运输船队规模已增至140艘：LNG加注需求、单船舱容提升 相关航运报道",
+    "gold_article_ids": [
+      "news_ddeba3fdb1"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_news_news_d33f67c04c",
+    "type": "news",
+    "query": "油轮 阿曼航运公司Asyad Shipping已与日本航运巨头商船三井(MOL)达成协议， 相关航运报道",
+    "gold_article_ids": [
+      "news_d33f67c04c"
+    ],
+    "gold_entities": []
+  },
+  {
+    "id": "eval_kg_上海",
+    "type": "graph",
+    "query": "上海港属于哪个国家和城市？",
+    "gold_article_ids": [],
+    "gold_entities": [
+      "上海",
+      "中国"
+    ]
+  },
+  {
+    "id": "eval_kg_宁波",
+    "type": "graph",
+    "query": "宁波港属于哪个国家和城市？",
+    "gold_article_ids": [],
+    "gold_entities": [
+      "宁波",
+      "中国"
+    ]
+  },
+  {
+    "id": "eval_kg_深圳",
+    "type": "graph",
+    "query": "深圳港属于哪个国家和城市？",
+    "gold_article_ids": [],
+    "gold_entities": [
+      "深圳",
+      "中国"
+    ]
+  },
+  {
+    "id": "eval_kg_青岛",
+    "type": "graph",
+    "query": "青岛港属于哪个国家和城市？",
+    "gold_article_ids": [],
+    "gold_entities": [
+      "青岛",
+      "中国"
+    ]
+  },
+  {
+    "id": "eval_kg_天津",
+    "type": "graph",
+    "query": "天津港属于哪个国家和城市？",
+    "gold_article_ids": [],
+    "gold_entities": [
+      "天津",
+      "中国"
+    ]
+  },
+  {
+    "id": "eval_kg_鹿特丹",
+    "type": "graph",
+    "query": "鹿特丹港属于哪个国家和城市？",
+    "gold_article_ids": [],
+    "gold_entities": [
+      "鹿特丹",
+      "荷兰"
+    ]
+  },
+  {
+    "id": "eval_kg_新加坡",
+    "type": "graph",
+    "query": "新加坡港属于哪个国家和城市？",
+    "gold_article_ids": [],
+    "gold_entities": [
+      "新加坡",
+      "新加坡"
+    ]
+  },
+  {
+    "id": "eval_kg_汉堡",
+    "type": "graph",
+    "query": "汉堡港属于哪个国家和城市？",
+    "gold_article_ids": [],
+    "gold_entities": [
+      "汉堡",
+      "德国"
+    ]
+  },
+  {
+    "id": "eval_kg_釜山",
+    "type": "graph",
+    "query": "釜山港属于哪个国家和城市？",
+    "gold_article_ids": [],
+    "gold_entities": [
+      "釜山",
+      "韩国"
+    ]
+  }
+]

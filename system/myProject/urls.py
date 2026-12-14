@@ -1,86 +1,26 @@
-"""myProject URL Configuration
-
-The `urlpatterns` list routes URLs to views. For more information please see:
-    https://docs.djangoproject.com/en/3.2/topics/http/urls/
-Examples:
-Function views
-    1. Add an import:  from my_app import views
-    2. Add a URL to urlpatterns:  path('', views.home, name='home')
-Class-based views
-    1. Add an import:  from other_app.views import Home
-    2. Add a URL to urlpatterns:  path('', Home.as_view(), name='home')
-Including another URLconf
-    1. Import the include() function: from django.urls import include, path
-    2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
+# -*- coding: utf-8 -*-
 """
-from django.conf import settings
-from django.conf.urls.static import static
-from django.urls import path, re_path
-from django.views.static import serve
-from django.shortcuts import render
-from app01.views import user, admin, chart, ship, qa, register, news, forum, account, index
+精简版路由配置：聚焦「航运多路召回智能问答 + 航运新闻资讯」，免登录直达。
+"""
+
+from django.urls import path
+from app01.views import index, news, qa
 
 urlpatterns = [
-    # 媒体文件服务
-    re_path(r'media/(?P<path>.*)$', serve, {'document_root': settings.MEDIA_ROOT}, name='media'),
+    # 双 Tab 主工作台（免登录直达）
+    path("", index.workspace, name="workspace"),
+    path("healthz", index.healthz, name="healthz"),
+    path("api/system/status", index.system_status, name="system_status"),
 
-    # 主页
-    path('', index.index),
+    # 多路召回结构化智能问答 API
+    path("qa", qa.qa_page, name="qa_page"),
+    path("qa/ask", qa.ask_question, name="qa_ask_legacy"),
+    path("api/qa/ask", qa.ask_question, name="qa_ask"),
 
-    # 用户管理
-    path('user/list', user.user_lst),
-    path('user/add', user.user_add),
-    path('user/<int:user_id>/edit', user.user_edit),
-    path('user/<int:user_id>/del', user.user_del),
-
-    # 管理员管理
-    path('admin/list', admin.admin_lst),
-    path('admin/add', admin.admin_add),
-    path('admin/<int:admin_id>/del', admin.admin_del),
-    path('admin/<int:admin_id>/edit', admin.admin_edit),
-    path('admin/<int:admin_id>/reset', admin.admin_reset),
-
-    # 账户
-    path('admin/login', account.login),
-    path('admin/logout', account.logout),
-    path('user/login', user.user_login),
-    path('user/register', register.register),
-    path('user/logout', user.user_logout),
-    path('image/code', user.image_code),
-    path('user/save_redirect_url', user.save_redirect_url),
-
-    # 数据统计
-    path('chart/list', chart.chart_list),
-    path('chart/module-line', chart.module_line),
-    path('chart/module-pie', chart.module_pie),
-    path('chart/user-bar', chart.user_bar),
-    path('chart/activity-stack', chart.activity_stack),
-
-    # 船舶识别
-    path('ship/identify', ship.identify),
-    path('ship/detect', ship.detect_ship),
-
-    # 航运问答
-    path('qa', qa.qa_page),
-    path('qa/ask', qa.ask_question),
-
-    # 咨询列表
-    path('news/list', news.news_list),
-    path('news/api/list', news.news_api_list),
-    path('news/api/detail/<str:news_id>', news.news_api_detail),
-    
-    # 个性推荐
-    path('news/recommended', news.news_recommended),
-    path('news/api/history', news.get_user_news_history),
-    path('news/api/recommended', news.get_recommended_news),
-    path('news/api/hot', news.get_hot_news),
-    path('news/api/search/bm25', news.news_api_search_bm25),
-
-    # 论坛
-    path('forum/list', forum.forum_list),
-    path('forum/post/add', forum.post_add),
-    path('forum/post/<int:post_id>', forum.post_detail),
-    path('forum/post/<int:post_id>/comment', forum.comment_add),
-    path('forum/post/<int:post_id>/delete', forum.post_delete),
-    path('forum/comment/<int:comment_id>/delete', forum.comment_delete),
+    # 航运新闻与权威事实百科 API
+    path("news/list", news.news_list, name="news_list"),
+    path("api/news/list", news.news_api_list, name="news_api_list"),
+    path("api/news/hot-keywords", news.news_hot_keywords, name="news_hot_keywords"),
+    path("api/news/<str:article_id>", news.news_api_detail, name="news_api_detail"),
+    path("api/facts/<str:fact_id>", news.fact_api_detail, name="fact_api_detail"),
 ]

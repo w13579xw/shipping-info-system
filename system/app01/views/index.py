@@ -1,34 +1,61 @@
+# -*- coding: utf-8 -*-
+import os
+from django.http import JsonResponse
 from django.shortcuts import render
-from app01.models import Post
-from django.conf import settings
-from pymongo import MongoClient
-from pymongo.errors import PyMongoError
+
+from app01.services.news_store import get_news_store
+from app01.services.port_kg import get_port_kg
 
 
-def index(request):
-    # 设置固定的港口和船舶数量
-    port_count = 3238
-    ship_count = 9600
+def workspace(request):
+    """免登录双 Tab 主工作台页面。"""
+    return render(request, "workspace.html")
 
-    # 从MongoDB获取资讯总数（MongoDB 不可用时降级为 0，保证首页可用）
-    news_count = 0
-    try:
-        client = MongoClient(settings.MONGODB_URI, serverSelectionTimeoutMS=2000)
-        db = client[settings.MONGODB_NAME]
-        collection = db[settings.MONGODB_COLLECTION]
-        news_count = collection.count_documents({})
-        client.close()
-    except PyMongoError as e:
-        print(f'[index] MongoDB 不可用：{e}')
 
-    # 获取论坛帖子总数
-    post_count = Post.objects.count()
+def healthz(request):
+    """健康检查端点（供 Render / HF Spaces / Docker 使用）。"""
+    return JsonResponse({"status": "ok"})
 
-    context = {
-        'port_count': port_count,
-        'ship_count': ship_count,
-        'news_count': news_count,
-        'post_count': post_count
-    }
 
-    return render(request, 'index.html', context)
+def system_status(request):
+    """返回系统数据规模、多路检索状态与模型模式（绝不暴露任何密钥）。"""
+    kg = get_port_kg()
+    store = get_news_store()
+
+    has_llm_key = bool(os.getenv("OPENAI_API_KEY", "").strip())
+    has_emb_key = bool(os.getenv("EMBEDDING_API_KEY", "").strip())
+    has_rerank_key = bool((os.getenv("RERANK_API_KEY") or os.getenv("EMBEDDING_API_KEY") or "").strip())
+    rerank_enabled = os.getenv("ENABLE_RERANK", "true").lower() in ("1", "true", "yes")
+
+    return JsonResponse(
+        {
+            "status": "ok",
+            "kg": {
+                "ready": bool(kg.records),
+                "records": len(kg.records),
+                "entities": kg.entity_counts,
+                "relations": kg.relation_count,
+                "backend": "neo4j_optional+in_memory",
+            },
+            "news": {
+                "articles": len(store.articles),
+                "chunks": len(store.chunks),
+                "date_range": store.date_range,
+                "bm25_ready": store.bm25 is not None,
+                "vector_ready": store.embeddings is not None,
+                "vector_dim": store.vector_meta.get("dimension") if store.vector_meta else None,
+                "vector_model": store.vector_meta.get("model") if store.vector_meta else os.getenv("EMBEDDING_MODEL", "BAAI/bge-m3"),
+            },
+            "facts": {
+                "articles": len(store.facts),
+                "categories": store.fact_categories,
+            },
+            "pipeline": {
+                "llm_enabled": has_llm_key,
+                "llm_model": os.getenv("OPENAI_MODEL", "deepseek-chat") if has_llm_key else "retrieval_only_demo",
+                "vector_query_enabled": bool(store.embeddings is not None and has_emb_key),
+                "rerank_enabled": bool(rerank_enabled and has_rerank_key),
+                "rerank_model": os.getenv("RERANK_MODEL", "BAAI/bge-reranker-v2-m3") if (rerank_enabled and has_rerank_key) else "rrf_fallback",
+            },
+        }
+    )

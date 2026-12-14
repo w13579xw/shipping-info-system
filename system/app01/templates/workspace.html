@@ -1,0 +1,876 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>航运知识图谱与多路召回 RAG 智能问答系统</title>
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --surface: #ffffff;
+      --surface-muted: #f8fafc;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+      --primary: #0f4c81;
+      --primary-hover: #0a3860;
+      --primary-soft: #e0f2fe;
+      --accent: #0284c7;
+      --success: #0f766e;
+      --success-bg: #ccfbf1;
+      --warn: #b45309;
+      --warn-bg: #fef3c7;
+      --danger: #b91c1c;
+      --danger-bg: #fee2e2;
+      --radius: 10px;
+      --shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    .topbar {
+      background: linear-gradient(135deg, #0b2545 0%, #0f4c81 100%);
+      color: #fff;
+      padding: 14px 24px;
+      box-shadow: 0 2px 8px rgba(11, 37, 69, 0.25);
+    }
+    .topbar-inner {
+      max-width: 1180px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .brand-title {
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+    }
+    .brand-sub {
+      font-size: 12px;
+      color: rgba(255, 255, 255, 0.78);
+      margin-top: 2px;
+    }
+    .status-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .pill {
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      color: #f8fafc;
+      white-space: nowrap;
+    }
+    .container {
+      max-width: 1180px;
+      margin: 18px auto 40px;
+      padding: 0 16px;
+    }
+    .tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 8px;
+    }
+    .tab-btn {
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 14px;
+      font-weight: 600;
+      padding: 8px 18px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .tab-btn:hover { background: #e2e8f0; color: var(--text); }
+    .tab-btn.active {
+      background: var(--primary);
+      color: #fff;
+    }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 18px 20px;
+      margin-bottom: 16px;
+    }
+    .section-label {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text-secondary);
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .examples-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .example-btn {
+      text-align: left;
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 11px;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .example-btn:hover {
+      border-color: var(--accent);
+      background: #f0f9ff;
+    }
+    .example-tag {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--primary);
+      background: var(--primary-soft);
+      padding: 1px 6px;
+      border-radius: 4px;
+      margin-bottom: 4px;
+    }
+    .example-text {
+      display: block;
+      font-size: 12.5px;
+      color: var(--text);
+      font-weight: 500;
+    }
+    .qa-input-row {
+      display: flex;
+      gap: 10px;
+      align-items: flex-end;
+    }
+    textarea {
+      flex: 1;
+      min-height: 70px;
+      max-height: 160px;
+      resize: vertical;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 14px;
+      font-family: inherit;
+      outline: none;
+    }
+    textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.12); }
+    .btn-primary {
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 10px 20px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      height: 42px;
+    }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }
+    .btn-secondary {
+      background: var(--surface-muted);
+      color: var(--text-secondary);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 12px;
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    .btn-secondary:hover { background: #e2e8f0; color: var(--text); }
+    .badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 12px;
+      align-items: center;
+    }
+    .badge {
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+    }
+    .badge-ok { background: var(--success-bg); color: var(--success); }
+    .badge-warn { background: var(--warn-bg); color: var(--warn); }
+    .badge-danger { background: var(--danger-bg); color: var(--danger); }
+    .badge-info { background: var(--primary-soft); color: var(--primary); }
+    .answer-body {
+      font-size: 14.5px;
+      line-height: 1.75;
+      color: var(--text);
+      white-space: pre-wrap;
+    }
+    .cite-chip {
+      display: inline-block;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--primary);
+      background: var(--primary-soft);
+      border: 1px solid #bae6fd;
+      border-radius: 4px;
+      padding: 0 5px;
+      margin: 0 2px;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    .cite-chip:hover { background: #bae6fd; }
+    .citations-box {
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px dashed var(--border);
+    }
+    .citation-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 6px 10px;
+      background: var(--surface-muted);
+      border-radius: 6px;
+      margin-top: 6px;
+      font-size: 12.5px;
+    }
+    details.trace-panel {
+      margin-top: 14px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface-muted);
+      padding: 10px 14px;
+    }
+    details.trace-panel summary {
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--primary);
+      user-select: none;
+    }
+    .trace-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 12px;
+      margin-top: 12px;
+    }
+    .trace-card {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 12px;
+    }
+    .trace-card h4 {
+      margin: 0 0 6px;
+      font-size: 12.5px;
+      color: var(--text);
+    }
+    pre.code-box {
+      background: #0f172a;
+      color: #e2e8f0;
+      padding: 8px 10px;
+      border-radius: 6px;
+      font-size: 11.5px;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-all;
+      margin: 6px 0;
+    }
+    .news-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 10px;
+      align-items: center;
+    }
+    .news-controls input, .news-controls select {
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      padding: 7px 10px;
+      font-size: 13px;
+      background: #fff;
+    }
+    .news-controls input[type="text"].kw-input { flex: 1; min-width: 200px; }
+    .news-controls input.disabled-input { background: #f1f5f9; color: var(--text-muted); }
+    .date-field {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+    }
+    .date-field input.date-text {
+      width: 124px;
+      padding-right: 28px;
+      font-variant-numeric: tabular-nums;
+    }
+    .date-picker-btn {
+      position: absolute;
+      right: 6px;
+      background: transparent;
+      border: none;
+      cursor: pointer;
+      padding: 2px;
+      color: var(--text-muted);
+      display: inline-flex;
+      align-items: center;
+    }
+    .date-picker-btn:hover { color: var(--primary); }
+    .date-native-hidden {
+      position: absolute;
+      opacity: 0;
+      width: 1px;
+      height: 1px;
+      pointer-events: none;
+    }
+    .date-range-hint {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-bottom: 8px;
+    }
+    .hot-kws {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 14px;
+    }
+    .kw-tag {
+      font-size: 12px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+      cursor: pointer;
+    }
+    .kw-tag:hover { border-color: var(--accent); color: var(--primary); }
+    .news-item {
+      padding: 12px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .news-item:last-child { border-bottom: none; }
+    .news-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--primary);
+      cursor: pointer;
+      margin-bottom: 4px;
+    }
+    .news-title:hover { text-decoration: underline; }
+    .news-meta {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+    .news-summary {
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+    .pagination {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 14px;
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.55);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-box {
+      background: #fff;
+      border-radius: 10px;
+      max-width: 780px;
+      width: 100%;
+      max-height: 85vh;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+    }
+    .modal-head {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .modal-body {
+      padding: 16px 18px;
+      overflow-y: auto;
+      font-size: 14px;
+      line-height: 1.75;
+      white-space: pre-wrap;
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div>
+        <div class="brand-title">航运知识图谱与多路召回 RAG 问答系统</div>
+        <div class="brand-sub">Port Knowledge Graph + BM25 + BGE-M3 Vector + RRF/Rerank + Structured Post-Training</div>
+      </div>
+      <div class="status-pills" id="statusPills">
+        <span class="pill">加载引擎状态中...</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="qa" onclick="switchTab('qa')">智能问答（多路召回白盒追踪）</button>
+      <button class="tab-btn" data-tab="news" onclick="switchTab('news')">航运新闻资讯库</button>
+    </div>
+
+    <!-- Tab 1: 智能问答 -->
+    <section id="tab-qa" class="tab-panel active">
+      <div class="card">
+        <div class="section-label">
+          <span>一键示例测试（覆盖图谱多跳、新闻/百科检索、向量语义复杂召回与越界拒答）</span>
+          <span style="font-weight:400;color:var(--text-muted);" id="charCounter">0 / 300</span>
+        </div>
+        <div class="examples-grid">
+          <button class="example-btn" onclick="useExample('上海港位于哪个城市和国家，在哪些航线上？')">
+            <span class="example-tag">图谱多跳查询</span>
+            <span class="example-text">上海港位于哪个城市和国家，在哪些航线上？</span>
+          </button>
+          <button class="example-btn" onclick="useExample('近期航运市场在运价、集装箱或船公司方面有哪些最新动态？')">
+            <span class="example-tag">新闻多路检索</span>
+            <span class="example-text">近期航运市场在运价、集装箱或船公司方面有哪些最新动态？</span>
+          </button>
+          <button class="example-btn" onclick="useExample('美国的港口有哪些？结合近期新闻看看北美航线或关税相关动态。')">
+            <span class="example-tag">图谱 + 新闻跨源</span>
+            <span class="example-text">美国的港口有哪些？结合近期新闻看看北美航线或关税动态。</span>
+          </button>
+          <button class="example-btn" onclick="useExample('海运企业电脑网络遭遇恶意加密软件索要赎金，以及船员夜间值守疏忽打瞌睡引发船体触底事故，近期有相关报道吗？')">
+            <span class="example-tag">向量语义复杂召回</span>
+            <span class="example-text">海运企业电脑网络遭恶意加密软件索要赎金（零关键词命中，依赖向量召回）</span>
+          </button>
+          <button class="example-btn" onclick="useExample('请帮我写一首关于西湖春天的七言绝句，并告诉我明天杭州温度。')">
+            <span class="example-tag">证据不足拒答</span>
+            <span class="example-text">请写一首关于西湖春天的诗，并告诉我明天杭州温度。</span>
+          </button>
+        </div>
+
+        <div class="qa-input-row">
+          <textarea id="questionInput" maxlength="300" placeholder="输入港口/航线查询或航运新闻问题（例如：鹿特丹港属于哪个国家？马士基近期有什么新闻？）" oninput="updateCounter()"></textarea>
+          <button class="btn-primary" id="askBtn" onclick="submitQuestion()">开始多路检索问答</button>
+        </div>
+      </div>
+
+      <div id="qaResultCard" class="card hidden">
+        <div class="badge-row" id="qaBadges"></div>
+        <div class="answer-body" id="qaAnswerBody"></div>
+
+        <div id="qaCitationsBox" class="citations-box hidden">
+          <div class="section-label" style="margin-bottom:4px;">引用来源明细（点击新闻可直接查看原文）</div>
+          <div id="qaCitationsList"></div>
+        </div>
+
+        <details class="trace-panel" id="tracePanel" open>
+          <summary>多路召回白盒追踪面板（图谱三元组 / BM25 / 向量 / RRF-Rerank / 耗时）</summary>
+          <div class="trace-grid" id="traceGrid"></div>
+        </details>
+      </div>
+    </section>
+
+    <!-- Tab 2: 航运新闻资讯 -->
+    <section id="tab-news" class="tab-panel">
+      <div class="card">
+        <div class="news-controls">
+          <input type="text" class="kw-input" id="newsKeyword" placeholder="输入新闻关键词或自然语言查询（如：集装箱、马士基、港口、运价）" onkeydown="if(event.key==='Enter') loadNews(1)" />
+          <select id="newsMode" onchange="onNewsModeChange()">
+            <option value="bm25">BM25 全文检索</option>
+            <option value="hybrid">混合检索（BM25 + 向量）</option>
+            <option value="keyword">标题/关键词匹配</option>
+            <option value="date">仅按日期检索</option>
+          </select>
+          <div class="date-field" title="开始日期（yyyy/mm/dd）">
+            <input type="text" class="date-text" id="newsStartDate" placeholder="yyyy/mm/dd" maxlength="10" onkeydown="if(event.key==='Enter') loadNews(1)" />
+            <input type="date" class="date-native-hidden" id="newsStartDatePicker" onchange="syncPickerToText('newsStartDatePicker','newsStartDate')" />
+            <button type="button" class="date-picker-btn" onclick="openDatePicker('newsStartDatePicker')" aria-label="选择开始日期">&#128197;</button>
+          </div>
+          <span style="color:var(--text-muted);font-size:12px;">至</span>
+          <div class="date-field" title="结束日期（yyyy/mm/dd）">
+            <input type="text" class="date-text" id="newsEndDate" placeholder="yyyy/mm/dd" maxlength="10" onkeydown="if(event.key==='Enter') loadNews(1)" />
+            <input type="date" class="date-native-hidden" id="newsEndDatePicker" onchange="syncPickerToText('newsEndDatePicker','newsEndDate')" />
+            <button type="button" class="date-picker-btn" onclick="openDatePicker('newsEndDatePicker')" aria-label="选择结束日期">&#128197;</button>
+          </div>
+          <button class="btn-primary" style="height:36px;padding:0 14px;" onclick="loadNews(1)">检索新闻</button>
+          <button class="btn-secondary" onclick="filterByDateOnly()" title="忽略关键词，仅按所选日期范围筛选">仅按日期筛选</button>
+          <button class="btn-secondary" onclick="resetNewsFilters()">重置</button>
+        </div>
+        <div class="date-range-hint" id="newsDateHint">新闻日期格式：yyyy/mm/dd</div>
+        <div class="hot-kws" id="hotKeywords"></div>
+        <div id="newsListBox"></div>
+        <div class="pagination">
+          <span id="newsTotalText">共 0 条</span>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button class="btn-secondary" id="prevNewsBtn" onclick="loadNews(currentNewsPage - 1)">上一页</button>
+            <span id="newsPageText">1 / 1</span>
+            <button class="btn-secondary" id="nextNewsBtn" onclick="loadNews(currentNewsPage + 1)">下一页</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 新闻详情弹窗 -->
+  <div class="modal-backdrop" id="articleModal" onclick="if(event.target===this) closeModal()">
+    <div class="modal-box">
+      <div class="modal-head">
+        <div>
+          <div id="modalTitle" style="font-weight:700;font-size:16px;"></div>
+          <div id="modalMeta" style="font-size:12px;color:var(--text-muted);margin-top:2px;"></div>
+        </div>
+        <button class="btn-secondary" onclick="closeModal()">关闭</button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+    </div>
+  </div>
+
+  <script>
+    const INITIAL_TAB = "{{ initial_tab|default:'qa' }}";
+    let currentNewsPage = 1;
+    let totalNewsPages = 1;
+    let newsLoadedOnce = false;
+
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function switchTab(tab) {
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
+      document.querySelectorAll(".tab-panel").forEach(p => p.classList.toggle("active", p.id === "tab-" + tab));
+      if (tab === "news" && !newsLoadedOnce) {
+        newsLoadedOnce = true;
+        loadHotKeywords();
+        loadNews(1);
+      }
+    }
+
+    function updateCounter() {
+      const val = document.getElementById("questionInput").value;
+      document.getElementById("charCounter").textContent = val.length + " / 300";
+    }
+
+    function useExample(text) {
+      const el = document.getElementById("questionInput");
+      el.value = text;
+      updateCounter();
+      submitQuestion();
+    }
+
+    async function loadSystemStatus() {
+      try {
+        const res = await fetch("/api/system/status");
+        const s = await res.json();
+        const factsCount = s.facts ? s.facts.articles : 0;
+        const pills = [
+          `港口图谱 ${s.kg.records} 条记录 / ${s.kg.entities["港口"] || 0} 港口`,
+          `航运事实百科 ${factsCount} 篇`,
+          `航运新闻 ${s.news.articles} 篇 / ${s.news.chunks} 切片`,
+          `向量索引 ${s.news.vector_ready ? "已就绪 (" + s.news.vector_dim + "d)" : "离线待建"}`,
+          `生成模式 ${s.pipeline.llm_enabled ? s.pipeline.llm_model : "检索直出演示"}`,
+          `重排 ${s.pipeline.rerank_enabled ? "BGE-Reranker" : "RRF 融合"}`
+        ];
+        document.getElementById("statusPills").innerHTML = pills.map(p => `<span class="pill">${escapeHtml(p)}</span>`).join("");
+        if (s.news && s.news.date_range && s.news.date_range.min) {
+          document.getElementById("newsDateHint").textContent =
+            `新闻日期格式：yyyy/mm/dd（收录范围：${s.news.date_range.min} ~ ${s.news.date_range.max}，可仅填开始或结束日期实现单端/区间过滤）`;
+        }
+      } catch (e) {
+        document.getElementById("statusPills").innerHTML = `<span class="pill">状态获取失败</span>`;
+      }
+    }
+
+    async function submitQuestion() {
+      const input = document.getElementById("questionInput");
+      const question = input.value.trim();
+      if (!question) { alert("请输入问题"); return; }
+
+      const btn = document.getElementById("askBtn");
+      btn.disabled = true;
+      btn.textContent = "检索生成中...";
+
+      try {
+        const resp = await fetch("/api/qa/ask", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question })
+        });
+        const payload = await resp.json();
+        if (!resp.ok) {
+          alert(payload.message || "请求失败");
+          return;
+        }
+        renderQAResult(payload.data);
+      } catch (err) {
+        alert("网络错误：" + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "开始多路检索问答";
+      }
+    }
+
+    function renderQAResult(data) {
+      const card = document.getElementById("qaResultCard");
+      card.classList.remove("hidden");
+      const st = data.structured;
+      const val = data.validation;
+      const tr = data.trace;
+
+      // Badges
+      const badges = [];
+      badges.push(st.refusal
+        ? `<span class="badge badge-warn">安全拒答：${escapeHtml(st.refusal_reason || "证据不足")}</span>`
+        : `<span class="badge badge-info">置信度：${escapeHtml(st.confidence)}</span>`
+      );
+      badges.push(`<span class="badge ${val.json_valid && val.schema_valid ? "badge-ok" : "badge-danger"}">Schema校验：${val.json_valid && val.schema_valid ? "通过" : "降级"}</span>`);
+      badges.push(`<span class="badge ${val.citation_valid ? "badge-ok" : "badge-warn"}">引用核验：${val.citation_valid ? "真实无幻觉" : "已校正"}</span>`);
+      if (val.repaired) badges.push(`<span class="badge badge-warn">触发自修复</span>`);
+      badges.push(`<span class="badge badge-info">总耗时：${tr.timings_ms.total} ms</span>`);
+      (st.entities || []).forEach(ent => badges.push(`<span class="badge badge-info"># ${escapeHtml(ent)}</span>`));
+      document.getElementById("qaBadges").innerHTML = badges.join("");
+
+      // Answer with clickable citations
+      const refMap = {};
+      (st.citations || []).forEach(c => { refMap[c.source_id] = c; });
+      let htmlAnswer = escapeHtml(st.answer).replace(/\[(图谱|百科\d+|新闻\d+)\]/g, (m, sid) => {
+        const c = refMap[sid];
+        if (c && c.ref_id && (c.source_type === "news" || c.source_type === "maritime_fact")) {
+          return `<a class="cite-chip" onclick="openDocModal('${escapeHtml(c.ref_id)}','${escapeHtml(c.source_type)}')">[${escapeHtml(sid)}]</a>`;
+        }
+        return `<span class="cite-chip">[${escapeHtml(sid)}]</span>`;
+      });
+      document.getElementById("qaAnswerBody").innerHTML = htmlAnswer;
+
+      // Citations list
+      const cBox = document.getElementById("qaCitationsBox");
+      const cList = document.getElementById("qaCitationsList");
+      const sourceLabel = (t) => t === "knowledge_graph" ? "港口知识图谱" : (t === "maritime_fact" ? "航运事实百科" : "航运新闻库");
+      if (st.citations && st.citations.length > 0) {
+        cBox.classList.remove("hidden");
+        cList.innerHTML = st.citations.map(c => `
+          <div class="citation-item">
+            <div>
+              <span class="cite-chip">${escapeHtml(c.source_id)}</span>
+              <strong>${escapeHtml(c.title)}</strong>
+              <span style="color:var(--text-muted);margin-left:6px;">(${sourceLabel(c.source_type)})</span>
+            </div>
+            ${(c.source_type === "news" || c.source_type === "maritime_fact") && c.ref_id ? `<button class="btn-secondary" onclick="openDocModal('${escapeHtml(c.ref_id)}','${escapeHtml(c.source_type)}')">查看原文</button>` : ""}
+          </div>
+        `).join("");
+      } else {
+        cBox.classList.add("hidden");
+      }
+
+      // Trace grid
+      const g = data.evidence.graph || {};
+      const newsEv = data.evidence.news || [];
+      const timings = tr.timings_ms || {};
+
+      const graphHtml = `
+        <div class="trace-card">
+          <h4>路 1 · 港口知识图谱（${timings.graph || 0} ms · ${escapeHtml(g.backend_mode || "")}）</h4>
+          <div>命中三元组：<strong>${(g.triples || []).length}</strong> 条</div>
+          ${g.cypher ? `<pre class="code-box">${escapeHtml(g.cypher)}</pre>` : `<div style="color:var(--text-muted);margin-top:6px;">未匹配港口/城市/国家/航线实体</div>`}
+          ${(g.triples || []).slice(0, 6).map(t => `<div>• ${escapeHtml(t.subject)} <em>${escapeHtml(t.predicate)}</em> ${escapeHtml(t.object)}</div>`).join("")}
+        </div>
+      `;
+
+      const bm25Html = `
+        <div class="trace-card">
+          <h4>路 2 · BM25 稀疏召回（${timings.bm25 || 0} ms · 命中 ${tr.counts.bm25_hits} 条）</h4>
+          ${(tr.bm25_preview || []).length ? tr.bm25_preview.map((h, i) => `
+            <div style="margin-top:5px;">
+              <strong>#${i+1}</strong> [${h.score}]
+              <a style="color:var(--primary);cursor:pointer;" onclick="openDocModal('${escapeHtml(h.article_id)}')">${escapeHtml(h.title)}</a>
+            </div>
+          `).join("") : `<div style="color:var(--text-muted);">无命中</div>`}
+        </div>
+      `;
+
+      const vecHtml = `
+        <div class="trace-card">
+          <h4>路 3 · 向量语义召回（${timings.vector || 0} ms · ${escapeHtml(tr.vector_status)}）</h4>
+          ${(tr.vector_preview || []).length ? tr.vector_preview.map((h, i) => `
+            <div style="margin-top:5px;">
+              <strong>#${i+1}</strong> [${h.score}]
+              <a style="color:var(--primary);cursor:pointer;" onclick="openDocModal('${escapeHtml(h.article_id)}')">${escapeHtml(h.title)}</a>
+            </div>
+          `).join("") : `<div style="color:var(--text-muted);">当前模式：${escapeHtml(tr.vector_status)}（配置向量索引与 Key 后启用）</div>`}
+        </div>
+      `;
+
+      const rerankHtml = `
+        <div class="trace-card">
+          <h4>RRF 融合 & 重排 Top-${newsEv.length}（${timings.rerank || 0} ms · ${escapeHtml(tr.rerank_mode)}）</h4>
+          ${newsEv.length ? newsEv.map(ev => `
+            <div style="margin-top:6px;padding-top:4px;border-top:1px dashed var(--border);">
+              <span class="cite-chip">${escapeHtml(ev.source_id)}</span>
+              <a style="color:var(--primary);font-weight:600;cursor:pointer;" onclick="openDocModal('${escapeHtml(ev.article_id)}','${escapeHtml(ev.doc_type || "news")}')">${escapeHtml(ev.title)}</a>
+              <div style="color:var(--text-muted);">RRF=${ev.rrf_score} ${ev.bm25_score ? `| BM25=${ev.bm25_score}` : ""} ${ev.vector_score ? `| Vec=${ev.vector_score}` : ""} ${ev.rerank_score ? `| Rerank=${ev.rerank_score}` : ""}</div>
+            </div>
+          `).join("") : `<div style="color:var(--text-muted);">无融合证据</div>`}
+        </div>
+      `;
+
+      document.getElementById("traceGrid").innerHTML = graphHtml + bm25Html + vecHtml + rerankHtml;
+    }
+
+    async function loadHotKeywords() {
+      try {
+        const res = await fetch("/api/news/hot-keywords");
+        const payload = await res.json();
+        const box = document.getElementById("hotKeywords");
+        box.innerHTML = `<span style="font-size:12px;color:var(--text-muted);line-height:24px;">热门关键词：</span>` +
+          (payload.data || []).map(item => `<span class="kw-tag" onclick="pickHotKeyword('${escapeHtml(item.keyword)}')">${escapeHtml(item.keyword)} (${item.count})</span>`).join("");
+      } catch (e) {}
+    }
+
+    function openDatePicker(pickerId) {
+      const picker = document.getElementById(pickerId);
+      if (picker.showPicker) picker.showPicker();
+      else picker.click();
+    }
+
+    function syncPickerToText(pickerId, textId) {
+      const val = document.getElementById(pickerId).value;
+      if (val) {
+        document.getElementById(textId).value = val.replace(/-/g, "/");
+        loadNews(1);
+      }
+    }
+
+    function onNewsModeChange() {
+      const mode = document.getElementById("newsMode").value;
+      const kwEl = document.getElementById("newsKeyword");
+      if (mode === "date") {
+        kwEl.disabled = true;
+        kwEl.classList.add("disabled-input");
+        kwEl.placeholder = "当前为「仅按日期检索」模式，已忽略关键词（支持 yyyy/mm/dd）";
+      } else {
+        kwEl.disabled = false;
+        kwEl.classList.remove("disabled-input");
+        kwEl.placeholder = "输入新闻关键词或自然语言查询（如：集装箱、马士基、港口、运价）";
+      }
+    }
+
+    function filterByDateOnly() {
+      document.getElementById("newsMode").value = "date";
+      onNewsModeChange();
+      loadNews(1);
+    }
+
+    function pickHotKeyword(kw) {
+      document.getElementById("newsMode").value = "bm25";
+      onNewsModeChange();
+      document.getElementById("newsKeyword").value = kw;
+      loadNews(1);
+    }
+
+    function resetNewsFilters() {
+      document.getElementById("newsKeyword").value = "";
+      document.getElementById("newsStartDate").value = "";
+      document.getElementById("newsEndDate").value = "";
+      document.getElementById("newsStartDatePicker").value = "";
+      document.getElementById("newsEndDatePicker").value = "";
+      document.getElementById("newsMode").value = "bm25";
+      onNewsModeChange();
+      loadNews(1);
+    }
+
+    async function loadNews(page) {
+      if (page < 1) page = 1;
+      const mode = document.getElementById("newsMode").value;
+      const kw = mode === "date" ? "" : document.getElementById("newsKeyword").value.trim();
+      const sd = document.getElementById("newsStartDate").value.trim();
+      const ed = document.getElementById("newsEndDate").value.trim();
+
+      const params = new URLSearchParams({ keyword: kw, mode, start_date: sd, end_date: ed, page, page_size: 8 });
+      const res = await fetch("/api/news/list?" + params.toString());
+      const payload = await res.json();
+      const d = payload.data;
+      currentNewsPage = d.page;
+      totalNewsPages = d.total_pages;
+
+      document.getElementById("newsTotalText").textContent = `共 ${d.total} 篇航运资讯（模式：${d.mode}）`;
+      document.getElementById("newsPageText").textContent = `${d.page} / ${d.total_pages}`;
+      document.getElementById("prevNewsBtn").disabled = d.page <= 1;
+      document.getElementById("nextNewsBtn").disabled = d.page >= d.total_pages;
+
+      const listBox = document.getElementById("newsListBox");
+      if (!d.items.length) {
+        listBox.innerHTML = `<div style="padding:24px;text-align:center;color:var(--text-muted);">未匹配到相关航运新闻</div>`;
+        return;
+      }
+      listBox.innerHTML = d.items.map(it => `
+        <div class="news-item">
+          <div class="news-title" onclick="openDocModal('${escapeHtml(it.id)}','news')">${escapeHtml(it.title)}</div>
+          <div class="news-meta">
+            发布日期：${escapeHtml(it.date)}
+            ${it.keywords ? ` · 关键词：${escapeHtml(it.keywords)}` : ""}
+            ${it.score !== null ? ` · 相关性得分：${it.score}` : ""}
+          </div>
+          <div class="news-summary">${escapeHtml(it.summary)}</div>
+        </div>
+      `).join("");
+    }
+
+    async function openDocModal(docId, docType) {
+      const isFact = docType === "maritime_fact" || String(docId).startsWith("fact_");
+      const endpoint = isFact ? "/api/facts/" : "/api/news/";
+      const res = await fetch(endpoint + encodeURIComponent(docId));
+      const payload = await res.json();
+      if (!res.ok || !payload.data) { alert("内容未找到"); return; }
+      const doc = payload.data;
+      document.getElementById("modalTitle").textContent = doc.title;
+      document.getElementById("modalMeta").innerHTML = isFact
+        ? `分类：${escapeHtml(doc.category || "航运百科")} · 来源：${escapeHtml(doc.source || "维基百科")} · <a href="${escapeHtml(doc.url)}" target="_blank" rel="noopener">百科原文</a>`
+        : `日期：${escapeHtml(doc.date)} · 关键词：${escapeHtml(doc.keywords || "无")} · <a href="${escapeHtml(doc.url)}" target="_blank" rel="noopener">原始来源</a>`;
+      document.getElementById("modalBody").textContent = doc.body;
+      document.getElementById("articleModal").classList.add("open");
+    }
+
+    function closeModal() {
+      document.getElementById("articleModal").classList.remove("open");
+    }
+
+    document.addEventListener("DOMContentLoaded", () => {
+      loadSystemStatus();
+      if (INITIAL_TAB === "news") switchTab("news");
+    });
+  </script>
+</body>
+</html>

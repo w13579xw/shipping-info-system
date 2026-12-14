@@ -61,7 +61,10 @@ from abc import ABC, abstractmethod
 from typing import List, Tuple, Dict
 import math
 import jieba
-import Stemmer  # PyStemmer 库，用于英文词干提取
+try:
+    import Stemmer  # PyStemmer 库，用于英文词干提取
+except ImportError:  # 无 C 扩展环境时优雅降级
+    Stemmer = None
 import re  # 用于英文文本预处理
 import json  # 用于保存和加载 JSON 格式
 import pickle  # 用于保存和加载 Pickle 格式
@@ -198,23 +201,43 @@ class AbstractBM25(ABC):
         scores.sort(key=lambda x: x[1], reverse=True)
         return scores[:top_k]
 
+    @classmethod
+    def _from_saved_state(cls, data: dict, corpus: List[str]):
+        """从已序列化状态直接恢复索引，跳过重复全量分词。"""
+        obj = cls.__new__(cls)
+        obj.corpus = corpus
+        obj.k1 = data['k1']
+        obj.b = data['b']
+        obj.stopwords = set(data['stopwords'])
+        obj.doc_count = len(corpus)
+        obj.tokenized_corpus = []
+        obj.df = data['df']
+        obj.tf = data['tf']
+        obj.doc_lengths = data.get('doc_lengths') or [sum(tf_doc.values()) for tf_doc in obj.tf]
+        obj.avg_doc_length = sum(obj.doc_lengths) / len(obj.doc_lengths) if obj.doc_lengths else 0
+        return obj
+
     def save(self, filepath: str):
         """
         将 BM25 索引保存到文件（支持 JSON 和 Pickle 格式）。
-
-        Args:
-            filepath (str): 保存文件的路径（.json 或 .pkl）。
-
-        Raises:
-            ValueError: 如果文件扩展名不支持。
         """
+        if isinstance(self, MixedLanguageBM25):
+            lang = 'mixed'
+        elif isinstance(self, EnglishBM25):
+            lang = 'english'
+        else:
+            lang = 'chinese'
+
         data = {
             'df': self.df,
             'tf': self.tf,
+            'doc_lengths': self.doc_lengths,
             'k1': self.k1,
             'b': self.b,
-            'language': 'english' if isinstance(self, EnglishBM25) else 'chinese',
-            'stopwords': list(self.stopwords)
+            'language': lang,
+            'stopwords': list(self.stopwords),
+            'stopwords_en': list(getattr(self, 'stopwords_en', ())),
+            'stopwords_cn': list(getattr(self, 'stopwords_cn', ())),
         }
         if filepath.endswith('.json'):
             with open(filepath, 'w', encoding='utf-8') as f:
@@ -229,15 +252,6 @@ class AbstractBM25(ABC):
     def load(cls, filepath: str, corpus: List[str]):
         """
         从文件加载 BM25 索引（支持 JSON 和 Pickle 格式）。
-
-        Args:
-            filepath (str): 索引文件的路径（.json 或 .pkl）。
-            corpus (List[str]): 原始文档集合，用于初始化。
-
-        Returns:
-            EnglishBM25 或 ChineseBM25 实例
-        Raises:
-            ValueError: 如果文件扩展名或语言不支持。
         """
         if filepath.endswith('.json'):
             with open(filepath, 'r', encoding='utf-8') as f:
@@ -250,19 +264,19 @@ class AbstractBM25(ABC):
 
         language = data['language']
         if language == 'english':
-            bm25_cls = EnglishBM25
+            bm25 = EnglishBM25._from_saved_state(data, corpus)
+            bm25.stemmer = Stemmer.Stemmer('english') if Stemmer else None
+            return bm25
         elif language == 'chinese':
-            bm25_cls = ChineseBM25
+            return ChineseBM25._from_saved_state(data, corpus)
+        elif language == 'mixed':
+            bm25 = MixedLanguageBM25._from_saved_state(data, corpus)
+            bm25.stopwords_en = set(data.get('stopwords_en') or STOPWORDS_EN_PLUS)
+            bm25.stopwords_cn = set(data.get('stopwords_cn') or STOPWORDS_CHINESE)
+            bm25.stemmer = Stemmer.Stemmer('english') if Stemmer else None
+            return bm25
         else:
             raise ValueError("Unsupported language in saved data.")
-
-        stopwords = tuple(data['stopwords'])
-        bm25 = bm25_cls(corpus, data['k1'], data['b'], stopwords)
-        bm25.df = data['df']
-        bm25.tf = data['tf']
-        bm25.doc_lengths = [sum(tf_doc.values()) for tf_doc in bm25.tf]
-        bm25.avg_doc_length = sum(bm25.doc_lengths) / len(bm25.doc_lengths) if bm25.doc_lengths else 0
-        return bm25
 
 
 # 英文 BM25 实现（使用 PyStemmer 和停用词）
@@ -272,32 +286,16 @@ class EnglishBM25(AbstractBM25):
     """
 
     def __init__(self, corpus: List[str], k1: float = 1.5, b: float = 0.75, stopwords: tuple = STOPWORDS_EN_PLUS):
-        """
-        初始化 EnglishBM25。
-
-        Args:
-            corpus (List[str]): 文档集合，每个元素是一个文档字符串。
-            k1 (float): 控制词频饱和度的参数。
-            b (float): 控制文档长度归一化的参数。
-            stopwords (tuple): 停用词元组。
-        """
-        self.stemmer = Stemmer.Stemmer('english')  # 初始化英文词干提取器
+        self.stemmer = Stemmer.Stemmer('english') if Stemmer else None  # 初始化英文词干提取器
         super().__init__(corpus, k1, b, stopwords)
 
     def _tokenize(self, text: str) -> List[str]:
-        """
-        英文分词：使用正则表达式预处理 + PyStemmer + 停用词过滤。
-
-        Args:
-            text (str): 待分词的文本。
-
-        Returns:
-            List[str]: 分词后的词语列表。
-        """
         text = text.lower()
-        text = re.sub(r'[^\u4e00-\u9fa5a-zA-Z0-9\s]', '', text)
+        text = re.sub(r'[^\u4e00-\u9fa5a-zA-Z0-9\s]', ' ', text)
         tokens = text.split()
-        return [self.stemmer.stemWord(token) for token in tokens if token and token not in self.stopwords]
+        if self.stemmer:
+            return [self.stemmer.stemWord(token) for token in tokens if token and token not in self.stopwords]
+        return [token for token in tokens if token and token not in self.stopwords]
 
 
 # 中文 BM25 实现
@@ -307,28 +305,10 @@ class ChineseBM25(AbstractBM25):
     """
 
     def __init__(self, corpus: List[str], k1: float = 1.5, b: float = 0.75, stopwords: tuple = STOPWORDS_CHINESE):
-        """
-        初始化 ChineseBM25。
-
-        Args:
-            corpus (List[str]): 文档集合，每个元素是一个文档字符串。
-            k1 (float): 控制词频饱和度的参数。
-            b (float): 控制文档长度归一化的参数。
-            stopwords (tuple): 停用词元组。
-        """
         super().__init__(corpus, k1, b, stopwords)
 
     def _tokenize(self, text: str) -> List[str]:
-        """
-        中文分词：使用 jieba 并过滤停用词。
-
-        Args:
-            text (str): 待分词的文本。
-
-        Returns:
-            List[str]: 分词后的词语列表。
-        """
-        text = re.sub(r'[^\u4e00-\u9fa5a-zA-Z]', '', text)
+        text = re.sub(r'[^\u4e00-\u9fa5a-zA-Z0-9]', '', text)
         tokens = jieba.cut(text)
         return [token for token in tokens if token and token not in self.stopwords]
 
@@ -340,35 +320,21 @@ class MixedLanguageBM25(AbstractBM25):
 
     def __init__(self, corpus: List[str], k1: float = 1.5, b: float = 0.75, stopwords_en: tuple = STOPWORDS_EN_PLUS,
                  stopwords_cn: tuple = STOPWORDS_CHINESE):
-        """
-        初始化 MixedLanguageBM25。
-
-        Args:
-            corpus (List[str]): 文档集合，每个元素是一个文档字符串。
-            k1 (float): 控制词频饱和度的参数。
-            b (float): 控制文档长度归一化的参数。
-            stopwords_en (tuple): 英文停用词元组。
-            stopwords_cn (tuple): 中文停用词元组。
-        """
-        self.english_bm25 = EnglishBM25(corpus, k1, b, stopwords_en)
-        self.chinese_bm25 = ChineseBM25(corpus, k1, b, stopwords_cn)
+        self.stopwords_en = set(stopwords_en)
+        self.stopwords_cn = set(stopwords_cn)
+        self.stemmer = Stemmer.Stemmer('english') if Stemmer else None
         super().__init__(corpus, k1, b, stopwords_en + stopwords_cn)
 
     def _tokenize(self, text: str) -> List[str]:
-        """
-        根据检测到的语言选择相应的分词器。
-
-        Args:
-            text (str): 待分词的文本。
-
-        Returns:
-            List[str]: 分词后的词语列表。
-        """
         language = tokenizer_detect_language(text)
         if language == 'en':
-            return self.english_bm25._tokenize(text)
-        else:
-            return self.chinese_bm25._tokenize(text)
+            cleaned = re.sub(r'[^\u4e00-\u9fa5a-zA-Z0-9\s]', ' ', text.lower())
+            tokens = cleaned.split()
+            if self.stemmer:
+                return [self.stemmer.stemWord(t) for t in tokens if t and t not in self.stopwords_en]
+            return [t for t in tokens if t and t not in self.stopwords_en]
+        cleaned = re.sub(r'[^\u4e00-\u9fa5a-zA-Z0-9]', '', text)
+        return [t for t in jieba.cut(cleaned) if t and t not in self.stopwords_cn]
 
 
 # 工厂函数

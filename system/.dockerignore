@@ -11,3 +11,5 @@ db.sqlite3
 media/
 staticfiles/
 md_pic/
+app01/static/models/
+app01/static/img/login-bg.jpg
