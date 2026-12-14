@@ -6,6 +6,8 @@ set -euo pipefail
 SFT_MERGED_MODEL="${SFT_MERGED_MODEL:-./output/merged_sft}"
 OUTPUT_DIR="${OUTPUT_DIR:-./output/grpo_qwen25_1_5b}"
 USE_VLLM="${USE_VLLM:-false}"
+SWIFT_BIN="${SWIFT_BIN:-swift}"
+MAX_STEPS="${MAX_STEPS:-40}"
 
 VLLM_ARGS=()
 if [ "${USE_VLLM}" = "true" ]; then
@@ -20,7 +22,7 @@ else
 fi
 
 CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}" \
-swift rlhf \
+"${SWIFT_BIN}" rlhf \
   --rlhf_type grpo \
   --model "${SFT_MERGED_MODEL}" \
   --tuner_type lora \
@@ -33,16 +35,17 @@ swift rlhf \
   "${VLLM_ARGS[@]}" \
   --torch_dtype bfloat16 \
   --num_train_epochs 1 \
-  --per_device_train_batch_size 1 \
-  --gradient_accumulation_steps 8 \
+  --max_steps "${MAX_STEPS}" \
+  --per_device_train_batch_size 4 \
+  --gradient_accumulation_steps 4 \
   --num_generations 4 \
-  --learning_rate 1e-6 \
+  --learning_rate 5e-6 \
   --beta 0.001 \
-  --max_length 2048 \
-  --max_completion_length 768 \
+  --max_length 1536 \
+  --max_completion_length 512 \
   --temperature 0.9 \
   --gradient_checkpointing true \
-  --save_steps 25 \
+  --save_steps 20 \
   --save_total_limit 3 \
   --logging_steps 1 \
   --log_completions true \
