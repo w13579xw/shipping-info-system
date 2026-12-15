@@ -258,11 +258,13 @@ def _run_local_eval(rows: List[Dict[str, Any]], args: argparse.Namespace) -> Tup
     with torch.inference_mode():
         for start in range(0, len(rows), args.batch_size):
             batch = rows[start : start + args.batch_size]
+            chat_kwargs: Dict[str, Any] = {"tokenize": False, "add_generation_prompt": True}
+            if args.disable_thinking:
+                chat_kwargs["enable_thinking"] = False
             prompts = [
                 tok.apply_chat_template(
                     [m for m in row["messages"] if m["role"] in ("system", "user")],
-                    tokenize=False,
-                    add_generation_prompt=True,
+                    **chat_kwargs,
                 )
                 for row in batch
             ]
@@ -304,6 +306,7 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--json-mode", action="store_true")
     parser.add_argument("--strict-enum-hint", action="store_true")
+    parser.add_argument("--disable-thinking", action="store_true")
     parser.add_argument("--json-out", type=Path, default=None)
     args = parser.parse_args()
 

@@ -31,6 +31,7 @@ def main() -> None:
     parser.add_argument("--max-input-length", type=int, default=3072)
     parser.add_argument("--max-new-tokens", type=int, default=512)
     parser.add_argument("--max-samples", type=int, default=0, help="0 表示全量评测")
+    parser.add_argument("--disable-thinking", action="store_true", help="关闭 Qwen3 等推理模型思考标签")
     parser.add_argument("--json-out", type=Path, default=None)
     args = parser.parse_args()
 
@@ -68,11 +69,13 @@ def main() -> None:
     with torch.inference_mode():
         for start in range(0, total, args.batch_size):
             batch = rows[start : start + args.batch_size]
+            chat_kwargs: Dict[str, Any] = {"tokenize": False, "add_generation_prompt": True}
+            if args.disable_thinking:
+                chat_kwargs["enable_thinking"] = False
             prompts = [
                 tokenizer.apply_chat_template(
                     [m for m in row["messages"] if m["role"] in ("system", "user")],
-                    tokenize=False,
-                    add_generation_prompt=True,
+                    **chat_kwargs,
                 )
                 for row in batch
             ]

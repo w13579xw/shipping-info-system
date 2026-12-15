@@ -14,6 +14,27 @@ BATCH_SIZE="${BATCH_SIZE:-4}"
 GRAD_ACCUM="${GRAD_ACCUM:-4}"
 NUM_GEN="${NUM_GEN:-4}"
 TEMPERATURE="${TEMPERATURE:-0.9}"
+QUANT_BITS="${QUANT_BITS:-}"
+TEMPLATE="${TEMPLATE:-}"
+ENABLE_THINKING="${ENABLE_THINKING:-}"
+SAVE_TOTAL_LIMIT="${SAVE_TOTAL_LIMIT:-2}"
+
+EXTRA_ARGS=()
+if [ "${QUANT_BITS}" = "4" ]; then
+  EXTRA_ARGS+=(
+    --quant_bits 4
+    --quant_method bnb
+    --bnb_4bit_compute_dtype bfloat16
+    --bnb_4bit_quant_type nf4
+    --bnb_4bit_use_double_quant true
+  )
+fi
+if [ -n "${TEMPLATE}" ]; then
+  EXTRA_ARGS+=(--template "${TEMPLATE}")
+fi
+if [ -n "${ENABLE_THINKING}" ]; then
+  EXTRA_ARGS+=(--enable_thinking "${ENABLE_THINKING}")
+fi
 
 VLLM_ARGS=()
 if [ "${USE_VLLM}" = "true" ]; then
@@ -52,7 +73,8 @@ CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}" \
   --temperature "${TEMPERATURE}" \
   --gradient_checkpointing true \
   --save_steps 20 \
-  --save_total_limit 3 \
+  --save_total_limit "${SAVE_TOTAL_LIMIT}" \
   --logging_steps 1 \
   --log_completions true \
+  "${EXTRA_ARGS[@]}" \
   --output_dir "${OUTPUT_DIR}"

@@ -658,6 +658,7 @@
       );
       badges.push(`<span class="badge ${val.json_valid && val.schema_valid ? "badge-ok" : "badge-danger"}">Schema校验：${val.json_valid && val.schema_valid ? "通过" : "降级"}</span>`);
       badges.push(`<span class="badge ${val.citation_valid ? "badge-ok" : "badge-warn"}">引用核验：${val.citation_valid ? "真实无幻觉" : "已校正"}</span>`);
+      badges.push(`<span class="badge badge-info">生成引擎：${escapeHtml(val.mode || "unknown")}</span>`);
       if (val.repaired) badges.push(`<span class="badge badge-warn">触发自修复</span>`);
       badges.push(`<span class="badge badge-info">总耗时：${tr.timings_ms.total} ms</span>`);
       (st.entities || []).forEach(ent => badges.push(`<span class="badge badge-info"># ${escapeHtml(ent)}</span>`));

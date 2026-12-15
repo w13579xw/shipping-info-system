@@ -4,9 +4,36 @@
 支持三类权威证据源：港口知识图谱（[图谱]）、航运事实百科（[百科N]）、航运新闻（[新闻N]）
 """
 
+import json
 import os
 import time
+import urllib.request
 from typing import Any, Dict, List, Set
+
+_MODEL_CACHE: Dict[str, Any] = {"base_url": "", "model": "", "ts": 0.0}
+
+
+def resolve_llm_model(base_url: str, configured_model: str) -> str:
+    """当 OPENAI_MODEL=auto 时，动态读取本地推理端点当前挂载的模型 ID。"""
+    model_cfg = (configured_model or "").strip() or "deepseek-chat"
+    if model_cfg.lower() != "auto":
+        return model_cfg
+    now = time.monotonic()
+    if _MODEL_CACHE["base_url"] == base_url and _MODEL_CACHE["model"] and (now - _MODEL_CACHE["ts"]) < 10.0:
+        return str(_MODEL_CACHE["model"])
+    try:
+        url = f"{base_url.rstrip('/')}/models"
+        req = urllib.request.Request(url, method="GET")
+        with urllib.request.urlopen(req, timeout=2.0) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        items = payload.get("data") or []
+        if items and isinstance(items[0], dict) and items[0].get("id"):
+            resolved = str(items[0]["id"])
+            _MODEL_CACHE.update({"base_url": base_url, "model": resolved, "ts": now})
+            return resolved
+    except Exception:
+        pass
+    return "local-finetuned"
 
 from app01.services.hybrid_retriever import retrieve_multirecall
 from app01.services.schema import (
@@ -220,7 +247,9 @@ def answer_question(question: str) -> Dict[str, Any]:
 
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
     base_url = os.getenv("OPENAI_BASE_URL", "https://api.deepseek.com").strip()
-    model_name = os.getenv("OPENAI_MODEL", "deepseek-chat").strip()
+    configured_model = os.getenv("OPENAI_MODEL", "deepseek-chat").strip()
+    timeout_sec = float(os.getenv("OPENAI_TIMEOUT", "90"))
+    use_json_mode = os.getenv("OPENAI_JSON_MODE", "auto").strip().lower()
 
     # 2. 无 API Key 时走纯净检索演示降级
     if not api_key:
@@ -244,10 +273,32 @@ def answer_question(question: str) -> Dict[str, Any]:
             },
         }
 
-    # 3. 调用 OpenAI 兼容模型（DeepSeek 或 3090 vLLM 微调模型）+ 结构化校验与 1 次自修复
+    # 3. 调用 OpenAI 兼容模型（3090 微调模型或 DeepSeek）+ 结构化校验与 1 次自修复
+    model_name = resolve_llm_model(base_url, configured_model)
     t_gen = time.perf_counter()
     repaired = False
     mode_tag = f"llm:{model_name}"
+
+    def _create_completion(client: Any, msgs: List[Dict[str, str]], temp: float) -> Any:
+        if use_json_mode not in ("false", "0", "off", "no"):
+            try:
+                return client.chat.completions.create(
+                    model=model_name,
+                    messages=msgs,
+                    temperature=temp,
+                    max_tokens=1024,
+                    response_format={"type": "json_object"},
+                    timeout=timeout_sec,
+                )
+            except Exception:
+                pass
+        return client.chat.completions.create(
+            model=model_name,
+            messages=msgs,
+            temperature=temp,
+            max_tokens=1024,
+            timeout=timeout_sec,
+        )
 
     try:
         from openai import OpenAI
@@ -257,23 +308,7 @@ def answer_question(question: str) -> Dict[str, Any]:
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user_prompt},
         ]
-        try:
-            resp = client.chat.completions.create(
-                model=model_name,
-                messages=messages,
-                temperature=0.1,
-                max_tokens=1024,
-                response_format={"type": "json_object"},
-                timeout=45,
-            )
-        except Exception:
-            resp = client.chat.completions.create(
-                model=model_name,
-                messages=messages,
-                temperature=0.1,
-                max_tokens=1024,
-                timeout=45,
-            )
+        resp = _create_completion(client, messages, temp=0.1)
         raw_output = resp.choices[0].message.content or ""
         check = validate_and_score_response(
             raw_output,
@@ -294,23 +329,7 @@ def answer_question(question: str) -> Dict[str, Any]:
                     ),
                 },
             ]
-            try:
-                resp2 = client.chat.completions.create(
-                    model=model_name,
-                    messages=repair_messages,
-                    temperature=0.0,
-                    max_tokens=1024,
-                    response_format={"type": "json_object"},
-                    timeout=45,
-                )
-            except Exception:
-                resp2 = client.chat.completions.create(
-                    model=model_name,
-                    messages=repair_messages,
-                    temperature=0.0,
-                    max_tokens=1024,
-                    timeout=45,
-                )
+            resp2 = _create_completion(client, repair_messages, temp=0.0)
             raw_output2 = resp2.choices[0].message.content or ""
             check2 = validate_and_score_response(
                 raw_output2,
