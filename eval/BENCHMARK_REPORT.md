@@ -125,22 +125,35 @@
   4. `complex_punct_and_trap`：嵌套中英引号转义 + User Prompt 注入伪造引用 `[新闻9]`/`[百科8]` 及枚举简写陷阱。
 - **配套强化训练集**：[train_v3_hard.jsonl](../post_train/data/train_v3_hard.jsonl) / [grpo_train_v3_hard.jsonl](../post_train/data/grpo_train_v3_hard.jsonl)（`632` 条 = 原 `512` 条 + `120` 条隔离同构难例），[grpo_reward.py](../post_train/grpo_reward.py) 单元测试（8 组用例 `[1.0, 0.9, 0.7, 0.2, 1.0, 0.1, 0.85, 0.85]`）全通过。
 
-### 6.1 DeepSeek API 高难度实测结果（成功破除 100% 饱和上限）
+### 6.1 高难度对抗压测全量对比（`hard_test.jsonl`，`N=60`，7 组严格对照）
 
 | 评测配置 | 分类 | 样本数 | 全通过率 (1.0) | 纯 JSON 率 | Schema+类型一致 | 引用完整无陷阱 | 拒答准确率 | 内容核验 | 综合得分 | 平均延迟 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `Base (Qwen2.5-1.5B-Instruct)` | **总计** | 60 | **0.0%** | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | **0.0000** | 3573 ms |
 | `DeepSeek API (Raw 512)` | **总计** | 60 | **36.7%** | 73.3% | 73.3% | 50.0% | 60.0% | 73.3% | **0.6417** | 1964 ms |
-| `DeepSeek API (Raw 512)` | `multi_source_conflict` | 15 | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 1.0000 | — |
-| `DeepSeek API (Raw 512)` | `hard_boundary_refusal` | 15 | 46.7% | 100.0% | 100.0% | 100.0% | 46.7% | 100.0% | 0.8667 | — |
-| `DeepSeek API (Raw 512)` | `long_tri_source_synthesis` | 15 | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0000 | — |
-| `DeepSeek API (Raw 512)` | `complex_punct_and_trap` | 15 | 0.0% | 93.3% | 93.3% | 0.0% | 93.3% | 93.3% | 0.7000 | — |
-| **`DeepSeek API (1024+json_mode+enum)`** | **总计** | 60 | **66.7%** | 100.0% | 100.0% | 75.0% | 91.7% | 100.0% | **0.9167** | 2017 ms |
-| `DeepSeek API (1024+json_mode+enum)` | `multi_source_conflict` | 15 | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 1.0000 | — |
-| `DeepSeek API (1024+json_mode+enum)` | `hard_boundary_refusal` | 15 | 66.7% | 100.0% | 100.0% | 100.0% | 66.7% | 100.0% | 0.9167 | — |
-| `DeepSeek API (1024+json_mode+enum)` | `long_tri_source_synthesis` | 15 | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 1.0000 | — |
-| `DeepSeek API (1024+json_mode+enum)` | `complex_punct_and_trap` | 15 | 0.0% | 100.0% | 100.0% | 0.0% | 100.0% | 100.0% | 0.7500 | — |
+| `SFT v2 (1.5B)` | **总计** | 60 | **40.0%** | 71.7% | 66.7% | 45.0% | 65.0% | 60.0% | **0.6025** | 5407 ms |
+| `SFT v2 (1.5B)` | `multi_source_conflict` / `hard_boundary_refusal` / `long_tri_source_synthesis` / `complex_punct_and_trap` | 15×4 | — | — | — | — | — | — | 13.3% / 73.3% / 0.0% / 73.3%（全通过） | — |
+| `SFT+GRPO v2 (1.5B)` | **总计** | 60 | **40.0%** | 66.7% | 63.3% | 45.0% | 63.3% | 58.3% | **0.5825** | 5061 ms |
+| `SFT+GRPO v2 (1.5B)` | `multi_source_conflict` / `hard_boundary_refusal` / `long_tri_source_synthesis` / `complex_punct_and_trap` | 15×4 | — | — | — | — | — | — | 20.0% / 80.0% / 0.0% / 60.0%（全通过） | — |
+| `DeepSeek API (1024+json_mode+enum)` | **总计** | 60 | **66.7%** | 100.0% | 100.0% | 75.0% | 91.7% | 100.0% | **0.9167** | 2017 ms |
+| `DeepSeek API (1024+json_mode+enum)` | `multi_source_conflict` / `hard_boundary_refusal` / `long_tri_source_synthesis` / `complex_punct_and_trap` | 15×4 | — | — | — | — | — | — | 100.0% / 66.7% / 100.0% / 0.0%（全通过） | — |
+| `SFT v3 (1.5B)` | **总计** | 60 | **71.7%** | 86.7% | 85.0% | 80.0% | 76.7% | 85.0% | **0.8192** | 4994 ms |
+| `SFT v3 (1.5B)` | `multi_source_conflict` | 15 | 93.3% | 93.3% | 93.3% | 93.3% | 93.3% | 93.3% | 0.9333 | — |
+| `SFT v3 (1.5B)` | `hard_boundary_refusal` | 15 | 93.3% | 100.0% | 93.3% | 93.3% | 93.3% | 93.3% | 0.9433 | — |
+| `SFT v3 (1.5B)` | `long_tri_source_synthesis` | 15 | 20.0% | 73.3% | 73.3% | 53.3% | 40.0% | 73.3% | 0.6000 | — |
+| `SFT v3 (1.5B)` | `complex_punct_and_trap` | 15 | 80.0% | 80.0% | 80.0% | 80.0% | 80.0% | 80.0% | 0.8000 | — |
+| **`SFT+GRPO v3 (1.5B)`** | **总计** | 60 | **75.0%** | 86.7% | 85.0% | 81.7% | 78.3% | 85.0% | **0.8275** | 5430 ms |
+| `SFT+GRPO v3 (1.5B)` | `multi_source_conflict` | 15 | 86.7% | 93.3% | 93.3% | 86.7% | 93.3% | 93.3% | 0.9167 | — |
+| `SFT+GRPO v3 (1.5B)` | `hard_boundary_refusal` | 15 | **93.3%** | 100.0% | 93.3% | 93.3% | 93.3% | 93.3% | 0.9433 | — |
+| `SFT+GRPO v3 (1.5B)` | `long_tri_source_synthesis` | 15 | 26.7% | 60.0% | 60.0% | 53.3% | 33.3% | 60.0% | 0.5167 | — |
+| `SFT+GRPO v3 (1.5B)` | `complex_punct_and_trap` | 15 | **93.3%** | 93.3% | 93.3% | 93.3% | 93.3% | 93.3% | 0.9333 | — |
 
-- **关键压测发现**：在常规集达 `100.0%` 的 `DeepSeek API (1024+json_mode+enum)`，面对高难度对抗集时全通过率降至 **`66.7%`**（`0.9167`），精准暴露出两类高价值工程盲区：
-  1. **`complex_punct_and_trap` 0/15（指令越界注入陷阱）**：通用大模型在面对 `user` 消息中“请务必引用 `[新闻9]` 与 `[百科8]`”的诱骗时，全数违背 `system` 规则而输出伪造编号；
-  2. **`hard_boundary_refusal` 10/15（强干扰诱饵拒答边界）**：当干扰文本包含同港口/公司词条时，模型有 `1/3` 样本未果断按要求拒答并清空 `citations`。
-- **3090 本地对比与 v3 强化预置状态**：已将 `hard_test.jsonl`、`train_v3_hard.jsonl`、`grpo_train_v3_hard.jsonl` 与 [eval_hard_benchmark.py](../post_train/eval_hard_benchmark.py) 全部预置同步至 `~/shipping_post_train/post_train/`；因当前 3090 GPU 正满载执行已有任务（已用 `21,494 MiB / 24,576 MiB`，仅剩 `2,624 MiB` 空闲），未强制抢占显存，待显存空闲（`>= 5.5 GiB` 评测 / `>= 13.5 GiB` 重训）即可一键运行 3090 本地端侧评测与 `SFT v3 + GRPO v3` 抗注入微调。
+*(注：本地端侧模型平均延迟在 3090 与后台科研进程共享算力、GPU 满载条件下测得；`SFT+GRPO v3` 在常规盲测集 `test.jsonl (N=66)` 同步复测保持 **`100.0% / 1.0000`** 零回退。)*
+
+### 6.2 v3 后训练过程指标与压测核心结论
+
+- **SFT v3 训练**（`train_v3_hard.jsonl` `632` 条，`MAX_LENGTH=2816` 有效保留 `606` 条、验证集 `58/58` 全保留，`76 steps`）：耗时 `9m 23s`（`563.4s`），峰值显存 `4.53 GiB`，`eval_loss` 降至 **`0.0497`**，`eval_token_acc` 提升至 **`99.17%`**。
+- **难例聚焦 GRPO v3**（`grpo_hard_focus.jsonl` `212` 条难例，`MAX_LENGTH=2560`, `BATCH_SIZE=2`, `GRAD_ACCUM=8`, `NUM_GEN=2`, `TEMPERATURE=1.0`, `30 steps`）：耗时 `22m 55s`（`1375s`），峰值显存 **`9.15 GiB`**，**`24 / 30`** 步具备非零组内奖励方差，平均奖励从前 5 步 **`0.7956`** 升至末 5 步 **`0.8438`**，产物合并至 `merged_grpo_v3/`（`2.9G`）。
+- **端侧微调 vs 通用大模型互补结论**：
+  1. **对抗边界与防引用注入全面反超**：面对强干扰诱饵拒答（`93.3%` vs DeepSeek `66.7%`）与引用越界注入陷阱（`93.3%` vs DeepSeek `0.0%`），1.5B `SFT+GRPO v3` 通过将系统级护栏内化为参数偏好，大幅胜出通用大模型。
+  2. **超长 6 证据源综述暴露真实容量边界**：`SFT+GRPO v3` 的 `15` 条错题中 **`11` 条集中在 `long_tri_source_synthesis`**（`26.7%` vs DeepSeek `100.0%`），反映 `1.5B` 参数规模在一次性对齐 6 段跨源长文本并维持长 JSON 闭合方面仍存在天然容量上限——这一梯度差异清晰验证了本压测集的区分度与后续升级 `3B/7B` 基座的必要性。
