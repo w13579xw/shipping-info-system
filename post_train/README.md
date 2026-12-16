@@ -109,17 +109,21 @@ python eval_structured.py --base-url http://127.0.0.1:8008/v1 --model shipping-a
 | `DeepSeek API (1024+json_mode+enum)` | 66.7% | 0.9167 | **100.0%** | 66.7% | **100.0%** | 0.0% |
 | `SFT v3 (1.5B)` | 71.7% | 0.8192 | 93.3% | **93.3%** | 20.0% | 80.0% |
 | **`SFT+GRPO v3 (1.5B)`** | **75.0%** | **0.8275** | 86.7% | **93.3%** | 26.7% | **93.3%** |
+| **`SFT v3 (Qwen3-8B, 非思考)`** | **96.7%** | **0.9917** | 93.3% | **100.0%** | **93.3%** | **100.0%** |
+| **`SFT+GRPO v3 (Qwen3-8B, 非思考)`** | **96.7%** | **0.9917** | 93.3% | **100.0%** | **93.3%** | **100.0%** |
 
-同时，`SFT+GRPO v3` 在常规分组盲测集 `test.jsonl (N=66)` 上保持 **`100.0%`（`1.0000`）** 零回退。
+同时，`SFT+GRPO v3 (1.5B)` 与 **`Qwen3-8B (SFT v3 / SFT+GRPO v3)`** 在常规分组盲测集 `test.jsonl (N=66)` 上均保持 **`100.0%` 综合得分（`1.0000`）** 零回退。
 
 ```bash
-# 复现高难度评测与 v3 难例聚焦训练命令（RTX 3090）
+# 复现高难度评测与 Qwen3-8B（非思考模式 QLoRA）训练与部署命令（RTX 3090）
 cd ~/shipping_post_train/post_train
-MODEL_ID=/home/ez/.cache/modelscope/hub/models/Qwen/Qwen2.5-1.5B-Instruct \
-  DATASET=./data/train_v3_hard.jsonl MAX_LENGTH=2816 OUTPUT_DIR=./output/sft_v3_hard bash ./train_sft_3090.sh
-# 合并后接难例聚焦 GRPO v3：
-SFT_MERGED_MODEL=./output/merged_sft_v3 DATASET=./data/grpo_hard_focus.jsonl \
-  MAX_LENGTH=2560 BATCH_SIZE=2 GRAD_ACCUM=8 NUM_GEN=2 TEMPERATURE=1.0 MAX_STEPS=30 \
-  OUTPUT_DIR=./output/grpo_v3_hard bash ./train_grpo_3090.sh
-python eval_hard_benchmark.py --backend local --model ./output/merged_grpo_v3 --label "SFT+GRPO v3 (1.5B)" --batch-size 2 --max-input-length 4096
+MODEL_ID=/home/ez/models/Qwen3-8B DATASET=./data/train_v3_hard.jsonl MAX_LENGTH=2816 \
+  QUANT_BITS=4 TEMPLATE=qwen3_nothinking ENABLE_THINKING=false OUTPUT_DIR=./output/sft_v3_qwen3_8b bash ./train_sft_3090.sh
+# 导出 SFT 合并权重后接难例聚焦 QLoRA GRPO：
+PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True SFT_MERGED_MODEL=./output/merged_sft_v3_qwen3_8b \
+  DATASET=./data/grpo_hard_focus.jsonl MAX_LENGTH=2560 BATCH_SIZE=2 GRAD_ACCUM=8 NUM_GEN=2 TEMPERATURE=1.0 MAX_STEPS=30 \
+  QUANT_BITS=4 TEMPLATE=qwen3_nothinking ENABLE_THINKING=false OUTPUT_DIR=./output/grpo_v3_qwen3_8b bash ./train_grpo_3090.sh
+# 评测与 OpenAI 兼容部署（--disable-thinking / --enable_thinking false）：
+python eval_hard_benchmark.py --backend local --model ./output/merged_sft_v3_qwen3_8b --adapter ./output/grpo_v3_qwen3_8b/v0-.../checkpoint-30 --label "SFT+GRPO v3 (Qwen3-8B)" --batch-size 1 --max-input-length 4096 --disable-thinking
+swift deploy --model ./output/merged_sft_v3_qwen3_8b --adapters ./output/grpo_v3_qwen3_8b/v0-.../checkpoint-30 --merge_lora false --infer_backend pt --torch_dtype bfloat16 --template qwen3_nothinking --enable_thinking false --host 127.0.0.1 --port 8008 --served_model_name shipping-agent-qwen3-8b
 ```

@@ -26,6 +26,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="RTX 3090 本地批量评测航运结构化问答盲测集")
     parser.add_argument("--test-file", type=Path, default=DEFAULT_TEST_FILE)
     parser.add_argument("--model", required=True, help="本地模型目录或 HuggingFace/ModelScope ID")
+    parser.add_argument("--adapter", default="", help="可选 PEFT LoRA 适配器目录")
     parser.add_argument("--label", default="Model")
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--max-input-length", type=int, default=3072)
@@ -59,6 +60,9 @@ def main() -> None:
         use_kernels=False,
         local_files_only=True,
     )
+    if args.adapter:
+        from peft import PeftModel
+        model = PeftModel.from_pretrained(model, args.adapter)
     model.eval()
     load_sec = time.perf_counter() - t_load
 

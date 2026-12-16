@@ -251,6 +251,9 @@ def _run_local_eval(rows: List[Dict[str, Any]], args: argparse.Namespace) -> Tup
         use_kernels=False,
         local_files_only=True,
     )
+    if args.adapter:
+        from peft import PeftModel
+        model = PeftModel.from_pretrained(model, args.adapter)
     model.eval()
 
     outputs: List[str] = []
@@ -298,6 +301,7 @@ def main() -> None:
     parser.add_argument("--base-url", default="")
     parser.add_argument("--api-key", default="")
     parser.add_argument("--model", default="")
+    parser.add_argument("--adapter", default="", help="可选 PEFT LoRA 适配器目录")
     parser.add_argument("--label", default="Model")
     parser.add_argument("--max-samples", type=int, default=0)
     parser.add_argument("--max-input-length", type=int, default=4096)
