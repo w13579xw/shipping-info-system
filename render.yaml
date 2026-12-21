@@ -1,0 +1,49 @@
+# Render.com Blueprint（零外部数据库轻量版：内置 SQLite + 内存图谱 + 预构建 BM25 + 持久化向量索引）
+services:
+  - type: web
+    name: shipping-multirecall-rag
+    runtime: docker
+    rootDir: system
+    region: singapore
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DJANGO_DEBUG
+        value: "false"
+      - key: DJANGO_ALLOWED_HOSTS
+        value: "*"
+      - key: DB_ENGINE
+        value: "django.db.backends.sqlite3"
+      - key: WEB_CONCURRENCY
+        value: "1"
+      - key: GUNICORN_THREADS
+        value: "4"
+      # --- 生成大模型（DeepSeek 或 3090 swift deploy/vLLM 微调模型）---
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_BASE_URL
+        value: "https://api.deepseek.com"
+      - key: OPENAI_MODEL
+        value: "deepseek-chat"
+      # --- 向量检索与重排（SiliconFlow BGE-M3 / BGE-Reranker-v2-m3，不填自动降级）---
+      - key: EMBEDDING_API_KEY
+        sync: false
+      - key: EMBEDDING_BASE_URL
+        value: "https://api.siliconflow.cn/v1"
+      - key: EMBEDDING_MODEL
+        value: "BAAI/bge-m3"
+      - key: RERANK_API_KEY
+        sync: false
+      - key: RERANK_BASE_URL
+        value: "https://api.siliconflow.cn/v1"
+      - key: RERANK_MODEL
+        value: "BAAI/bge-reranker-v2-m3"
+      - key: ENABLE_RERANK
+        value: "true"
+      # --- 防刷限流 ---
+      - key: QA_RATE_LIMIT_PER_HOUR
+        value: "30"
+      - key: QA_RATE_LIMIT_PER_DAY
+        value: "80"

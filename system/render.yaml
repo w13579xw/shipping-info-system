@@ -4,6 +4,7 @@ services:
     name: shipping-multirecall-rag
     runtime: docker
     rootDir: system
+    region: singapore
     plan: free
     healthCheckPath: /healthz
     envVars:
@@ -15,7 +16,11 @@ services:
         value: "*"
       - key: DB_ENGINE
         value: "django.db.backends.sqlite3"
-      # --- 生成大模型（DeepSeek 或 3090 vLLM 微调模型）---
+      - key: WEB_CONCURRENCY
+        value: "1"
+      - key: GUNICORN_THREADS
+        value: "4"
+      # --- 生成大模型（DeepSeek 或 3090 swift deploy/vLLM 微调模型）---
       - key: OPENAI_API_KEY
         sync: false
       - key: OPENAI_BASE_URL
@@ -31,8 +36,12 @@ services:
         value: "BAAI/bge-m3"
       - key: RERANK_API_KEY
         sync: false
+      - key: RERANK_BASE_URL
+        value: "https://api.siliconflow.cn/v1"
       - key: RERANK_MODEL
         value: "BAAI/bge-reranker-v2-m3"
+      - key: ENABLE_RERANK
+        value: "true"
       # --- 防刷限流 ---
       - key: QA_RATE_LIMIT_PER_HOUR
         value: "30"

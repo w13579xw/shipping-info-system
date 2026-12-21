@@ -7,8 +7,8 @@
 
 | 优先级 | 演进方向 | 当前现状与实测瓶颈 | 最小必要方案 | 触发前提 |
 | :---: | :--- | :--- | :--- | :--- |
-| **P0** | **部署上线方式** | 仅本地 Django + RTX 3090 离线权重；公网暂无持续在线可体验实例 | 阶段 1 免费轻量云 Demo（DeepSeek API）；阶段 2 3090 `swift deploy` / `vLLM` 主备混合路由 | 需要对外演示（简历直链体验）或本地微调模型联调对比 |
-| **P1** | **更大参数量模型升级** | `N=60` 对抗集 `SFT+GRPO v3` 达 `75.0%`，但 `long_tri_source_synthesis` 仅 `26.7%`（11/15 失败集中于此），触及 `1.5B` 长上下文容量上限 | 单变量升级 `Qwen2.5-3B` / `7B` QLoRA 后训练，并接入 `IFEval` / `RGB` / `ALCE` 公开基准防遗忘核验 | `1.5B` 长文档跨三源综合准确率无法通过 Prompt/数据调整继续提升 |
+| **P0** | **部署上线方式** | 阶段 2 本地 3090 `swift deploy`（`shipping-agent-qwen3-8b`）+ 动态 `/v1/models` 探测已跑通；公网公开 Demo 推进中 | 阶段 1 免费轻量云 Demo（Render，DeepSeek API）；阶段 2 3090 `swift deploy` / `vLLM` 主备混合路由 | 对外演示（简历直链体验）或本地微调模型联调对比 |
+| **P1** | **更大参数量模型升级** | **核心扩参已完成**：`Qwen3-8B` 非思考模式 4-bit QLoRA 将 `long_tri_source_synthesis` 从 `26.7%` 提至 `93.3%`，`N=60` 对抗总通过率达 `96.7% (0.9917)` | 补充 `IFEval` / `RGB` / `ALCE` 公开基准防遗忘抽检与 `SFT` / `DPO` / `GRPO` 横向消融 | 需要验证通用能力无退化或做算法论文级对照 |
 | **P2** | **Agent 能力扩展** | 当前为单轮固定流水线（三路召回 -> 精排 -> 单次生成），无上下文记忆与实时外部工具 | 短期会话 `Memory` + 查询改写；现有检索 + 实时 AIS/气象/运价 `Tools / MCP`；有界 `Planning`（`max_steps <= 3`） | 出现真实多轮指代追问，或查询需要超出静态新闻/图谱的实时动态海事数据 |
 | **P3** | **系统级工程完善** | 同步 WSGI Web 服务、内存 NumPy 检索（1,500 切片足够）、手工回放脚本 | ASGI 异步化 + Nginx L7 负载均衡；Redis 多级缓存；`10万+` 切片触发迁移 Qdrant/Milvus；OpenTelemetry + Bad Case 回流飞轮 | 并发请求排队、语料规模跨越单机内存上限，或需要持续线上迭代闭环 |
 
@@ -17,8 +17,8 @@
 ## 一、部署上线方式（从本地验证到可访问服务）
 
 ### 1.1 现状与痛点
-- 当前项目检索层完全轻量化（3,322 条港口内存图谱 + 1,500 切片 BM25 / `embeddings.npy`），仓库已内置 [system/Dockerfile](file:///e:/Desktop/就业/shipping-info-system/system/Dockerfile) 与 [system/render.yaml](file:///e:/Desktop/就业/shipping-info-system/system/render.yaml)，并可通过 DeepSeek API 运行在线问答。
-- RTX 3090 上已完成 `Qwen2.5-1.5B` 的 `SFT+GRPO v3` 后训练并保留 Adapter 权重，但本地推理尚未常驻开放给 Web 前端，且公网尚缺稳定的只读 Demo 入口。
+- 当前项目检索层完全轻量化（3,322 条港口内存图谱 + 1,500 切片 BM25 / `embeddings.npy`），仓库已内置 [system/Dockerfile](file:///e:/Desktop/就业/shipping-info-system/system/Dockerfile) 与 [render.yaml](file:///e:/Desktop/就业/shipping-info-system/render.yaml)，并支持 DeepSeek API 或 3090 本地推理端点。
+- **阶段 2 已验证**：RTX 3090 上已完成 `Qwen3-8B` 非思考模式 `SFT+GRPO v3` 后训练，并通过 `swift deploy`（`shipping-agent-qwen3-8b`）+ 本地 Django 动态 `/v1/models` 探测跑通端到端在线问答验证；当前重点推进阶段 1 Render 免费云端公开 Demo 上线。
 
 ### 1.2 分阶段最小必要方案
 
@@ -38,10 +38,10 @@
 
 ## 二、更大参数量模型与评测体系升级
 
-### 2.1 现状与实测瓶颈
-- 在 `N=66` 常规盲测集上，`Qwen2.5-1.5B` 经 `SFT+GRPO v3` 后已达到 **`100.0%`**（`1.0000`），与优化后的 DeepSeek API 持平且无回退。
-- 在 `N=60` 高难度对抗压测集上，`SFT+GRPO v3` 综合达到 **`75.0%`**（`0.8275`），其中 `multi_source_conflict`（`86.7%`）、`hard_boundary_refusal`（`93.3%`）、`complex_punct_and_trap`（`93.3%`）已接近或反超 DeepSeek API，但 **`long_tri_source_synthesis`（长文档三源综合）仅 `26.7%`**——全部 15 条失败样本中有 **11 条**集中于该子类。
-- **根因诊断**：同时满足长上下文多跳证据定位、跨源（图谱 + 百科 + 新闻）精确引用、多条结构化约束与复杂 JSON 转义，已触及 `1.5B` 小参数基座模型在注意力容量与长程推理上的物理上限；继续单纯堆训练轮数或增加同分布数据边际收益极低。
+### 2.1 现状与实测瓶颈（已完成 1.5B → Qwen3-8B 扩参闭环）
+- 在 `N=66` 常规盲测集上，`Qwen2.5-1.5B` 与 `Qwen3-8B` 经 `SFT+GRPO v3` 后均达到 **`100.0%`**（`1.0000`），与优化后的 DeepSeek API 持平且无回退。
+- 在 `N=60` 高难度对抗压测集上，`1.5B SFT+GRPO v3` 综合达到 `75.0%`（`0.8275`），其中 `long_tri_source_synthesis`（长文档三源综合）仅 `26.7%`（11/15 失败集中于此），触及 `1.5B` 容量上限。
+- **扩参验证完成**：保持数据、5 维规则奖励与评估集完全不变，仅关闭 Qwen3 思考模式（`qwen3_nothinking`）升级至 **`Qwen/Qwen3-8B` 4-bit QLoRA** 后，`long_tri_source_synthesis` 跃升至 **`93.3%`**，`N=60` 总全通过率突破至 **`96.7%`（58/60，综合得分 `0.9917`）**，`hard_boundary_refusal` 与 `complex_punct_and_trap` 均达 **`100.0%`**。
 
 ### 2.2 最小必要方案
 1. **单变量升级基座规模（3B / 7B QLoRA）**
