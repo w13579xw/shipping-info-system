@@ -3,6 +3,7 @@ from django.http import JsonResponse
 from django.shortcuts import render
 
 from app01.services.news_store import get_news_store
+from app01.services.simple_auth import is_request_authenticated
 
 
 def news_list(request):
@@ -15,6 +16,10 @@ def news_api_list(request):
     mode = (request.GET.get("mode") or "keyword").strip().lower()
     if mode not in ("keyword", "bm25", "vector", "hybrid", "date"):
         mode = "keyword"
+    downgraded_reason = ""
+    if mode in ("vector", "hybrid") and not is_request_authenticated(request):
+        mode = "bm25"
+        downgraded_reason = "login_required"
     start_date = (request.GET.get("start_date") or "").strip()
     end_date = (request.GET.get("end_date") or "").strip()
 
@@ -33,6 +38,8 @@ def news_api_list(request):
         page=page,
         page_size=page_size,
     )
+    if downgraded_reason:
+        data["downgraded_reason"] = downgraded_reason
     return JsonResponse({"code": 200, "message": "成功", "data": data})
 
 

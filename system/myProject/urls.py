@@ -4,13 +4,20 @@
 """
 
 from django.urls import path
-from app01.views import index, news, qa
+from app01.views import auth, index, news, qa
 
 urlpatterns = [
-    # 双 Tab 主工作台（免登录直达）
+    # 双 Tab 主工作台（只读检索免登录直达，调用外部 API 需单账号登录）
     path("", index.workspace, name="workspace"),
     path("healthz", index.healthz, name="healthz"),
     path("api/system/status", index.system_status, name="system_status"),
+
+    # 单账号鉴权接口（禁用注册）
+    path("api/auth/login", auth.auth_login, name="auth_login"),
+    path("api/auth/logout", auth.auth_logout, name="auth_logout"),
+    path("api/auth/me", auth.auth_me, name="auth_me"),
+    path("api/auth/register", auth.auth_register_disabled, name="auth_register_disabled"),
+    path("register/", auth.auth_register_disabled, name="register_disabled"),
 
     # 多路召回结构化智能问答 API
     path("qa", qa.qa_page, name="qa_page"),

@@ -198,7 +198,12 @@ def _build_retrieval_fallback(
             refusal_reason="知识图谱未命中且多路检索最高相关性低于安全阈值。",
         )
 
-    note = "（当前为多路检索直出模式，配置 OPENAI_API_KEY 或 vLLM 后将自动生成深度综合总结）" if reason == "no_api_key" else ""
+    if reason == "login_required":
+        note = "（当前未登录，仅启用免费只读检索演示模式；点击右上角登录后即可解锁大模型深度问答、BGE-M3 实时向量召回与 BGE-Reranker 精排）"
+    elif reason == "no_api_key":
+        note = "（当前为多路检索直出模式，配置 OPENAI_API_KEY 或 vLLM 后将自动生成深度综合总结）"
+    else:
+        note = ""
     answer_text = "\n\n".join(parts) + (f"\n\n{note}" if note else "")
     return MaritimeQAResponse(
         answer=answer_text,
@@ -210,10 +215,14 @@ def _build_retrieval_fallback(
     )
 
 
-def answer_question(question: str) -> Dict[str, Any]:
+def answer_question(question: str, allow_external_api: bool = True) -> Dict[str, Any]:
     """执行多路召回 + 结构化生成 + Schema 校验/自修复，返回答案与全链路白盒追踪。"""
     t_total = time.perf_counter()
-    retrieval = retrieve_multirecall(question)
+    retrieval = retrieve_multirecall(
+        question,
+        enable_vector=allow_external_api,
+        enable_rerank=allow_external_api,
+    )
     user_prompt, valid_ids, source_meta = _build_evidence_prompt(question, retrieval)
 
     # 1. 证据不足前置安全拒答
@@ -251,7 +260,30 @@ def answer_question(question: str) -> Dict[str, Any]:
     timeout_sec = float(os.getenv("OPENAI_TIMEOUT", "90"))
     use_json_mode = os.getenv("OPENAI_JSON_MODE", "auto").strip().lower()
 
-    # 2. 无 API Key 时走纯净检索演示降级
+    # 2. 未登录门禁：不触发任何外部 API，仅返回免费只读检索摘要
+    if not allow_external_api:
+        fallback = _build_retrieval_fallback(question, retrieval, source_meta, reason="login_required")
+        retrieval["trace"]["timings_ms"]["generation"] = 0.0
+        retrieval["trace"]["timings_ms"]["total"] = round((time.perf_counter() - t_total) * 1000, 2)
+        return {
+            "structured": fallback.model_dump(),
+            "validation": {
+                "json_valid": True,
+                "schema_valid": True,
+                "citation_valid": True,
+                "refusal_valid": True,
+                "repaired": False,
+                "requires_login": True,
+                "mode": "retrieval_only_login_required",
+            },
+            "trace": retrieval["trace"],
+            "evidence": {
+                "graph": retrieval["graph"],
+                "news": retrieval["final_news"],
+            },
+        }
+
+    # 3. 无 API Key 时走纯净检索演示降级
     if not api_key:
         fallback = _build_retrieval_fallback(question, retrieval, source_meta, reason="no_api_key")
         retrieval["trace"]["timings_ms"]["generation"] = 0.0

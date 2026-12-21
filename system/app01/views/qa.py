@@ -6,6 +6,7 @@ from django.shortcuts import render
 from django.views.decorators.csrf import csrf_exempt
 
 from app01.services.rate_limit import SlidingWindowRateLimiter, get_client_ip
+from app01.services.simple_auth import is_request_authenticated
 from app01.services.structured_qa import answer_question
 
 _LIMITER = None
@@ -60,7 +61,8 @@ def ask_question(request):
             status=400,
         )
 
-    result = answer_question(question)
+    allow_external_api = is_request_authenticated(request)
+    result = answer_question(question, allow_external_api=allow_external_api)
     # 兼容旧前端读取 data.answer 的同时提供完整结构化与白盒追踪字段
     result["answer"] = result["structured"]["answer"]
     return JsonResponse(

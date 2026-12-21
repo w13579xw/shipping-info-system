@@ -73,6 +73,43 @@
       color: #f8fafc;
       white-space: nowrap;
     }
+    .auth-btn {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: #f59e0b;
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      color: #0f172a;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .auth-btn:hover { background: #fbbf24; }
+    .auth-btn-logged {
+      background: rgba(16, 185, 129, 0.25);
+      color: #ecfdf5;
+    }
+    .auth-btn-logged:hover { background: rgba(16, 185, 129, 0.4); }
+    .login-field {
+      width: 100%;
+      height: 38px;
+      padding: 0 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 14px;
+      margin-top: 6px;
+      margin-bottom: 12px;
+      outline: none;
+    }
+    .login-field:focus { border-color: var(--accent); }
+    .login-error {
+      background: var(--danger-bg);
+      color: var(--danger);
+      font-size: 13px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      margin-bottom: 10px;
+    }
     .container {
       max-width: 1180px;
       margin: 18px auto 40px;
@@ -439,6 +476,7 @@
       <div class="status-pills" id="statusPills">
         <span class="pill">加载引擎状态中...</span>
       </div>
+      <div id="authArea" style="display:flex;align-items:center;gap:8px;"></div>
     </div>
   </header>
 
@@ -541,6 +579,27 @@
     </section>
   </main>
 
+  <!-- 单账号登录弹窗（不开放注册） -->
+  <div class="modal-backdrop" id="loginModal" onclick="if(event.target===this) closeLoginModal()">
+    <div class="modal-box" style="max-width:400px;">
+      <div class="modal-head">
+        <div style="font-weight:700;font-size:16px;">登录解锁 AI 问答与在线检索</div>
+        <button class="btn-secondary" onclick="closeLoginModal()">关闭</button>
+      </div>
+      <form class="modal-body" style="white-space:normal;" onsubmit="submitLogin(event)">
+        <p style="margin:0 0 12px;font-size:13px;color:var(--text-secondary);">
+          为保护外部 API 额度，本系统<strong>不开放注册</strong>，仅支持预设单账号登录。登录后解锁大模型问答、BGE-M3 实时向量召回与 BGE-Reranker 精排。
+        </p>
+        <div id="loginError" class="login-error hidden"></div>
+        <label style="font-size:13px;font-weight:600;">账号</label>
+        <input type="text" id="loginUsername" class="login-field" autocomplete="username" placeholder="请输入预设账号" required />
+        <label style="font-size:13px;font-weight:600;">密码</label>
+        <input type="password" id="loginPassword" class="login-field" autocomplete="current-password" placeholder="请输入登录密码" required />
+        <button type="submit" class="btn-primary" id="loginSubmitBtn" style="width:100%;height:38px;">登录</button>
+      </form>
+    </div>
+  </div>
+
   <!-- 新闻详情弹窗 -->
   <div class="modal-backdrop" id="articleModal" onclick="if(event.target===this) closeModal()">
     <div class="modal-box">
@@ -591,17 +650,88 @@
       submitQuestion();
     }
 
+    function openLoginModal() {
+      document.getElementById("loginError").classList.add("hidden");
+      document.getElementById("loginModal").classList.add("open");
+      setTimeout(() => document.getElementById("loginUsername").focus(), 50);
+    }
+
+    function closeLoginModal() {
+      document.getElementById("loginModal").classList.remove("open");
+    }
+
+    function renderAuthArea(auth) {
+      const box = document.getElementById("authArea");
+      if (!auth || !auth.required_for_api) {
+        box.innerHTML = "";
+        return;
+      }
+      if (auth.authenticated) {
+        box.innerHTML = `
+          <span class="pill">已登录：${escapeHtml(auth.username || "admin")}</span>
+          <button type="button" class="auth-btn auth-btn-logged" onclick="submitLogout()">退出</button>
+        `;
+      } else {
+        box.innerHTML = `<button type="button" class="auth-btn" onclick="openLoginModal()">登录解锁 AI</button>`;
+      }
+    }
+
+    async function submitLogin(ev) {
+      ev.preventDefault();
+      const errBox = document.getElementById("loginError");
+      const btn = document.getElementById("loginSubmitBtn");
+      const username = document.getElementById("loginUsername").value.trim();
+      const password = document.getElementById("loginPassword").value;
+      errBox.classList.add("hidden");
+      btn.disabled = true;
+      btn.textContent = "登录中...";
+      try {
+        const resp = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username, password })
+        });
+        const payload = await resp.json();
+        if (!resp.ok) {
+          errBox.textContent = payload.message || "登录失败";
+          errBox.classList.remove("hidden");
+          return;
+        }
+        document.getElementById("loginPassword").value = "";
+        closeLoginModal();
+        await loadSystemStatus();
+      } catch (e) {
+        errBox.textContent = "网络错误：" + e.message;
+        errBox.classList.remove("hidden");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "登录";
+      }
+    }
+
+    async function submitLogout() {
+      try {
+        await fetch("/api/auth/logout", { method: "POST" });
+      } finally {
+        await loadSystemStatus();
+      }
+    }
+
     async function loadSystemStatus() {
       try {
         const res = await fetch("/api/system/status");
         const s = await res.json();
+        renderAuthArea(s.auth);
         const factsCount = s.facts ? s.facts.articles : 0;
+        const llmLabel = s.pipeline.llm_enabled
+          ? s.pipeline.llm_model
+          : (s.pipeline.llm_model === "login_required_demo" ? "需登录解锁（检索演示）" : "检索直出演示");
         const pills = [
           `港口图谱 ${s.kg.records} 条记录 / ${s.kg.entities["港口"] || 0} 港口`,
           `航运事实百科 ${factsCount} 篇`,
           `航运新闻 ${s.news.articles} 篇 / ${s.news.chunks} 切片`,
           `向量索引 ${s.news.vector_ready ? "已就绪 (" + s.news.vector_dim + "d)" : "离线待建"}`,
-          `生成模式 ${s.pipeline.llm_enabled ? s.pipeline.llm_model : "检索直出演示"}`,
+          `生成模式 ${llmLabel}`,
           `重排 ${s.pipeline.rerank_enabled ? "BGE-Reranker" : "RRF 融合"}`
         ];
         document.getElementById("statusPills").innerHTML = pills.map(p => `<span class="pill">${escapeHtml(p)}</span>`).join("");
@@ -659,6 +789,9 @@
       badges.push(`<span class="badge ${val.json_valid && val.schema_valid ? "badge-ok" : "badge-danger"}">Schema校验：${val.json_valid && val.schema_valid ? "通过" : "降级"}</span>`);
       badges.push(`<span class="badge ${val.citation_valid ? "badge-ok" : "badge-warn"}">引用核验：${val.citation_valid ? "真实无幻觉" : "已校正"}</span>`);
       badges.push(`<span class="badge badge-info">生成引擎：${escapeHtml(val.mode || "unknown")}</span>`);
+      if (val.mode === "retrieval_only_login_required") {
+        badges.push(`<button type="button" class="badge badge-warn" style="cursor:pointer;border:1px solid #f59e0b;" onclick="openLoginModal()">点击登录解锁大模型与在线重排</button>`);
+      }
       if (val.repaired) badges.push(`<span class="badge badge-warn">触发自修复</span>`);
       badges.push(`<span class="badge badge-info">总耗时：${tr.timings_ms.total} ms</span>`);
       (st.entities || []).forEach(ent => badges.push(`<span class="badge badge-info"># ${escapeHtml(ent)}</span>`));
@@ -826,7 +959,10 @@
       currentNewsPage = d.page;
       totalNewsPages = d.total_pages;
 
-      document.getElementById("newsTotalText").textContent = `共 ${d.total} 篇航运资讯（模式：${d.mode}）`;
+      const downgradeNote = d.downgraded_reason === "login_required"
+        ? " · 未登录已自动降级 BM25，登录后解锁向量/混合检索"
+        : "";
+      document.getElementById("newsTotalText").textContent = `共 ${d.total} 篇航运资讯（模式：${d.mode}${downgradeNote}）`;
       document.getElementById("newsPageText").textContent = `${d.page} / ${d.total_pages}`;
       document.getElementById("prevNewsBtn").disabled = d.page <= 1;
       document.getElementById("nextNewsBtn").disabled = d.page >= d.total_pages;

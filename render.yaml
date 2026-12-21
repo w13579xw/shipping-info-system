@@ -42,7 +42,13 @@ services:
         value: "BAAI/bge-reranker-v2-m3"
       - key: ENABLE_RERANK
         value: "true"
-      # --- 防刷限流 ---
+      # --- 防刷限流与单账号 API 门禁（不开放注册）---
+      - key: QA_AUTH_REQUIRED
+        value: "true"
+      - key: QA_AUTH_USERNAME
+        value: "admin"
+      - key: QA_AUTH_PASSWORD
+        sync: false
       - key: QA_RATE_LIMIT_PER_HOUR
         value: "30"
       - key: QA_RATE_LIMIT_PER_DAY

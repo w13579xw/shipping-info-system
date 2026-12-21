@@ -5,6 +5,7 @@ from django.shortcuts import render
 
 from app01.services.news_store import get_news_store
 from app01.services.port_kg import get_port_kg
+from app01.services.simple_auth import get_auth_status
 from app01.services.structured_qa import resolve_llm_model
 
 
@@ -23,10 +24,18 @@ def system_status(request):
     kg = get_port_kg()
     store = get_news_store()
 
+    auth_status = get_auth_status(request)
+    allow_api = (not auth_status["required_for_api"]) or auth_status["authenticated"]
+
     has_llm_key = bool(os.getenv("OPENAI_API_KEY", "").strip())
     llm_base_url = os.getenv("OPENAI_BASE_URL", "https://api.deepseek.com").strip()
     llm_model_cfg = os.getenv("OPENAI_MODEL", "deepseek-chat").strip()
-    llm_model_name = resolve_llm_model(llm_base_url, llm_model_cfg) if has_llm_key else "retrieval_only_demo"
+    if has_llm_key and allow_api:
+        llm_model_name = resolve_llm_model(llm_base_url, llm_model_cfg)
+    elif has_llm_key and not allow_api:
+        llm_model_name = "login_required_demo"
+    else:
+        llm_model_name = "retrieval_only_demo"
     has_emb_key = bool(os.getenv("EMBEDDING_API_KEY", "").strip())
     has_rerank_key = bool((os.getenv("RERANK_API_KEY") or os.getenv("EMBEDDING_API_KEY") or "").strip())
     rerank_enabled = os.getenv("ENABLE_RERANK", "true").lower() in ("1", "true", "yes")
@@ -54,12 +63,14 @@ def system_status(request):
                 "articles": len(store.facts),
                 "categories": store.fact_categories,
             },
+            "auth": auth_status,
             "pipeline": {
-                "llm_enabled": has_llm_key,
+                "api_keys_configured": has_llm_key,
+                "llm_enabled": bool(has_llm_key and allow_api),
                 "llm_model": llm_model_name,
-                "vector_query_enabled": bool(store.embeddings is not None and has_emb_key),
-                "rerank_enabled": bool(rerank_enabled and has_rerank_key),
-                "rerank_model": os.getenv("RERANK_MODEL", "BAAI/bge-reranker-v2-m3") if (rerank_enabled and has_rerank_key) else "rrf_fallback",
+                "vector_query_enabled": bool(store.embeddings is not None and has_emb_key and allow_api),
+                "rerank_enabled": bool(rerank_enabled and has_rerank_key and allow_api),
+                "rerank_model": os.getenv("RERANK_MODEL", "BAAI/bge-reranker-v2-m3") if (rerank_enabled and has_rerank_key and allow_api) else "rrf_fallback",
             },
         }
     )

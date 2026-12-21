@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 import json
+import os
 import re
+from unittest.mock import patch
 from django.test import Client, TestCase
 
 from app01.services.news_store import get_news_store
@@ -83,6 +85,7 @@ class LightweightMultiRecallTests(TestCase):
         self.assertEqual(self.client.get("/api/facts/fact_not_exists").status_code, 404)
 
     def test_qa_scenarios_and_validation(self):
+      with patch.dict(os.environ, {"QA_AUTH_REQUIRED": "false"}):
         # 1. 空输入校验
         r_empty = self.client.post("/api/qa/ask", data=json.dumps({"question": ""}), content_type="application/json")
         self.assertEqual(r_empty.status_code, 400)
@@ -172,3 +175,85 @@ class LightweightMultiRecallTests(TestCase):
         self.assertTrue(ok1 and ok2)
         self.assertFalse(ok3)
         self.assertIn("每小时上限", msg3)
+
+
+class ApiKeyAuthGateTests(TestCase):
+    def setUp(self):
+        self.client = Client()
+
+    def test_auth_gate_and_single_account_flow(self):
+        env_cfg = {
+            "QA_AUTH_REQUIRED": "true",
+            "QA_AUTH_USERNAME": "demo_admin",
+            "QA_AUTH_PASSWORD": "test_pass_123",
+            "OPENAI_API_KEY": "dummy",
+            "OPENAI_MODEL": "deepseek-chat",
+            "EMBEDDING_API_KEY": "dummy",
+            "RERANK_API_KEY": "dummy",
+        }
+        with patch.dict(os.environ, env_cfg):
+            # 1. 未登录状态：只读可用，但外部 API 能力全部锁定
+            r_status = self.client.get("/api/system/status")
+            self.assertEqual(r_status.status_code, 200)
+            s = r_status.json()
+            self.assertFalse(s["auth"]["authenticated"])
+            self.assertTrue(s["auth"]["required_for_api"])
+            self.assertFalse(s["auth"]["registration_enabled"])
+            self.assertFalse(s["pipeline"]["llm_enabled"])
+            self.assertFalse(s["pipeline"]["vector_query_enabled"])
+            self.assertFalse(s["pipeline"]["rerank_enabled"])
+            self.assertEqual(s["pipeline"]["llm_model"], "login_required_demo")
+
+            # 2. 未登录问答：不调用外部 API，降级为只读检索模式
+            r_qa = self.client.post(
+                "/api/qa/ask",
+                data=json.dumps({"question": "上海港位于哪个城市和国家？"}),
+                content_type="application/json",
+            )
+            self.assertEqual(r_qa.status_code, 200)
+            qa_data = r_qa.json()["data"]
+            self.assertEqual(qa_data["validation"]["mode"], "retrieval_only_login_required")
+            self.assertTrue(qa_data["validation"]["requires_login"])
+            self.assertEqual(qa_data["trace"]["vector_status"], "disabled")
+            self.assertEqual(qa_data["trace"]["rerank_mode"], "disabled")
+
+            # 3. 未登录混合/向量新闻检索：自动降级为 BM25
+            r_news = self.client.get("/api/news/list", {"keyword": "集装箱", "mode": "hybrid"})
+            self.assertEqual(r_news.status_code, 200)
+            nd = r_news.json()["data"]
+            self.assertEqual(nd["mode"], "bm25")
+            self.assertEqual(nd["downgraded_reason"], "login_required")
+
+            # 4. 禁用注册端点返回 403
+            self.assertEqual(self.client.post("/api/auth/register").status_code, 403)
+            self.assertEqual(self.client.get("/register/").status_code, 403)
+
+            # 5. 错误密码返回 401
+            r_bad = self.client.post(
+                "/api/auth/login",
+                data=json.dumps({"username": "demo_admin", "password": "wrong"}),
+                content_type="application/json",
+            )
+            self.assertEqual(r_bad.status_code, 401)
+
+            # 6. 正确单账号登录解锁外部 API 状态
+            r_ok = self.client.post(
+                "/api/auth/login",
+                data=json.dumps({"username": "demo_admin", "password": "test_pass_123"}),
+                content_type="application/json",
+            )
+            self.assertEqual(r_ok.status_code, 200)
+            self.assertTrue(r_ok.json()["data"]["authenticated"])
+
+            s2 = self.client.get("/api/system/status").json()
+            self.assertTrue(s2["auth"]["authenticated"])
+            self.assertTrue(s2["pipeline"]["llm_enabled"])
+            self.assertTrue(s2["pipeline"]["vector_query_enabled"])
+            self.assertTrue(s2["pipeline"]["rerank_enabled"])
+
+            # 7. 退出后恢复未登录锁定
+            r_out = self.client.post("/api/auth/logout")
+            self.assertEqual(r_out.status_code, 200)
+            s3 = self.client.get("/api/system/status").json()
+            self.assertFalse(s3["auth"]["authenticated"])
+            self.assertFalse(s3["pipeline"]["llm_enabled"])
