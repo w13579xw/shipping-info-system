@@ -9,7 +9,7 @@
 | :---: | :--- | :--- | :--- | :--- |
 | **P0** | **部署上线方式** | 阶段 2 本地 3090 `swift deploy`（`shipping-agent-qwen3-8b`）+ 动态 `/v1/models` 探测已跑通；公网公开 Demo 推进中 | 阶段 1 免费轻量云 Demo（Render，DeepSeek API）；阶段 2 3090 `swift deploy` / `vLLM` 主备混合路由 | 对外演示（简历直链体验）或本地微调模型联调对比 |
 | **P1** | **更大参数量模型升级** | **核心扩参已完成**：`Qwen3-8B` 非思考模式 4-bit QLoRA 将 `long_tri_source_synthesis` 从 `26.7%` 提至 `93.3%`，`N=60` 对抗总通过率达 `96.7% (0.9917)` | 补充 `IFEval` / `RGB` / `ALCE` 公开基准防遗忘抽检与 `SFT` / `DPO` / `GRPO` 横向消融 | 需要验证通用能力无退化或做算法论文级对照 |
-| **P2** | **Agent 能力扩展** | 当前为单轮固定流水线（三路召回 -> 精排 -> 单次生成），无上下文记忆与实时外部工具 | 短期会话 `Memory` + 查询改写；现有检索 + 实时 AIS/气象/运价 `Tools / MCP`；有界 `Planning`（`max_steps <= 3`） | 出现真实多轮指代追问，或查询需要超出静态新闻/图谱的实时动态海事数据 |
+| **P2** | **Agent 能力扩展** | **已完成核心落地**：有界短期会话 `Memory` + 5 个只读 `Tools / MCP` + `max_steps<=3` 受控 `Planning` | 后续可按需接入商业 AIS / 船期与付费 SCFI/CCFI 实时接口 | 出现真实商业船位监控或实时付费指数订阅需求 |
 | **P3** | **系统级工程完善** | 同步 WSGI Web 服务、内存 NumPy 检索（1,500 切片足够）、手工回放脚本 | ASGI 异步化 + Nginx L7 负载均衡；Redis 多级缓存；`10万+` 切片触发迁移 Qdrant/Milvus；OpenTelemetry + Bad Case 回流飞轮 | 并发请求排队、语料规模跨越单机内存上限，或需要持续线上迭代闭环 |
 
 ---
@@ -58,8 +58,12 @@
 
 ## 三、Agent 能力演进（Memory / Tools / Planning）
 
-### 3.1 现状与痛点
-- 当前问答链路为“固定单轮三路召回 RAG 流水线”：单次请求彼此独立，不支持连续追问指代消解（如“那这个港口近三个月呢？”），也无法查询静态语料之外的实时船位、天气或最新运价指数。
+### 3.1 现状与已落地进展（已完成 P2 核心闭环）
+- 已实现零外部依赖、向后兼容单轮接口与登录鉴权门禁的 **Memory / Tools & MCP / 受控 Planning** 完整链路：
+  1. **Memory（`system/app01/services/session_memory.py`）**：基于 `session_id` 的有界线程安全 LRU 滑窗（上限 200 会话、每会话最近 5 轮、TTL 2h）+ 实体/日期槽位状态，对指代追问（如“它有哪些航线？”）执行确定性 Query Rewrite，并配 `/api/qa/session/reset` 与前端清空会话按钮。
+  2. **Tools / MCP（`system/app01/services/agent_tools.py` + `scripts/mcp_server.py`）**：通过 Pydantic v2 强校验封装 5 个只读工具——`query_port_kg`、`search_maritime_news`、`search_maritime_facts`、`get_port_weather`（Open-Meteo 免密钥全球主要港口实时天气与风力等级）、`get_freight_index_brief`（SCFI/CCFI/BDI 速览），同步提供 `GET /api/agent/tools` 与标准 Stdio MCP Server（JSON-RPC 2.0）。
+  3. **Planning（`system/app01/services/agent_planner.py`）**：轻量路由判定（常规单轮/越界题直走 `fast_rag` 避免延迟浪费；仅在实时港口气象、明确日期新闻、运价指数、多实体对比时触发 `agent_planned`），硬限制 `max_steps <= 3`，任意工具错误自动回退至确定性三路召回。
+- 后续按需扩展：如需商业级实时船舶位置（AIS）与付费 SCFI/CCFI 实时接口，直接在 `agent_tools.py` 新增只读适配器即可复用现有 MCP 与 Planner 护栏。
 
 ### 3.2 最小必要方案（按需逐层打开）
 

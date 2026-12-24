@@ -64,5 +64,5 @@ python manage.py runserver 0.0.0.0:8000
 | :---: | :--- | :--- | :--- | :--- |
 | **P0** | **部署上线方式** | 本地 3090 `swift deploy`（`shipping-agent-qwen3-8b`）动态接入已跑通；推进 Render 公网 Demo | 阶段 1 免费轻量云 Demo（Render）；阶段 2 主/备模型路由（本地微调模型优先，超时降级 DeepSeek API）；阶段 3 Docker Compose + `/healthz` | 需要对外在线体验或本地微调模型常驻高可用 |
 | **P1** | **模型规模与公开基准评测** | `Qwen3-8B` 扩参已将 `N=60` 对抗总通过率从 `75.0%` 提至 **`96.7% (0.9917)`** | 补充 **`IFEval`**（格式/指令）、**`RGB`**（噪声鲁棒/拒答）、**`ALCE`**（引用忠实度）防遗忘抽检，以及 `SFT` / `DPO` / `GRPO` 同数据消融 | 需校验领域后训练是否导致通用能力退化或横向对比对齐算法 |
-| **P2** | **Agent 能力演进** | 当前为单轮固定三路召回流水线，无跨轮记忆与外部实时工具 | **Memory**：有界滑窗 + 实体槽位 + Query Rewrite；**Tools / MCP**：封装图谱/新闻检索并按需接入 AIS、海事气象、SCFI/CCFI；**Planning**：受控 ReAct（`max_steps <= 3` + Schema 校验） | 出现真实多轮指代追问，或需查询静态语料之外的实时海事动态 |
+| **P2** | **Agent 能力演进** | **已完成核心落地**：有界短期 `Memory` + 5 个只读 `Tools / MCP` + `max_steps<=3` 受控 `Planning` | 配套 `session_memory.py`、`agent_tools.py`（含 Open-Meteo 实时港口气象与 SCFI/CCFI 速览）、`agent_planner.py` 及零依赖 Stdio MCP Server（[scripts/mcp_server.py](scripts/mcp_server.py)）；后续可按需接入 AIS 与付费指数 API | 出现商业船位追踪或实时付费运价指数订阅需求 |
 | **P3** | **系统级工程完善** | 同步 WSGI、内存 NumPy 矩阵（1,500 切片 <10MB）、手工评测回放 | **并发与负载均衡**：ASGI 异步视图 + Nginx L7 分流 + Redis 分布式限流/熔断；**存储扩展**：语料达 `10万+` 切片再迁 Qdrant/Milvus 与 Neo4j；**可观测与飞轮**：OpenTelemetry 分段 P50/P95 延迟/Token 成本监控 + 线上 Bad Case 回流再训练 | 出现并发排队、语料跨越单机内存上限，或需要持续线上数据迭代闭环 |

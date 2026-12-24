@@ -35,20 +35,21 @@ def resolve_llm_model(base_url: str, configured_model: str) -> str:
         pass
     return "local-finetuned"
 
-from app01.services.hybrid_retriever import retrieve_multirecall
+from app01.services.agent_planner import run_controlled_plan
 from app01.services.schema import (
     MARITIME_JSON_SCHEMA_HINT,
     CitationItem,
     MaritimeQAResponse,
     validate_and_score_response,
 )
+from app01.services.session_memory import get_session_memory
 
 SYSTEM_PROMPT = (
-    "你是专业的航运知识图谱、航运事实百科与航运资讯问答助手。\n"
+    "你是专业的航运知识图谱、航运事实百科、实时港口气象与航运资讯问答助手。\n"
     "必须严格遵循以下规则：\n"
-    "1. 只能基于下方提供的【港口知识图谱事实】、【航运事实百科证据】和【航运新闻检索证据】回答，严禁编造未出现的港口、航线、法规、数据或新闻。\n"
+    "1. 只能基于下方提供的【港口知识图谱事实】、【航运事实百科证据】、【实时港口气象证据】和【航运新闻检索证据】回答，严禁编造未出现的港口、航线、法规、数据或新闻。\n"
     "2. 如果证据不足以回答问题，或问题明显超出航运知识与资讯范围，必须将 refusal 设为 true、confidence 设为 \"low\"，并给出明确 refusal_reason。\n"
-    "3. 非拒答时，answer 中的关键事实句后必须附带引用标注，例如 [图谱]、[百科1] 或 [新闻1]；citations 数组中的 source_id 必须严格来自允许的引用编号集合，且每项的 source_type 必须严格取 \"knowledge_graph\"、\"maritime_fact\" 或 \"news\" 之一，严禁简写为 \"graph\"。\n"
+    "3. 非拒答时，answer 中的关键事实句后必须附带引用标注，例如 [图谱]、[百科1]、[新闻1] 或 [实时气象]；citations 数组中的 source_id 必须严格来自允许的引用编号集合，且每项的 source_type 必须严格取 \"knowledge_graph\"、\"maritime_fact\"、\"news\" 或 \"realtime_weather\" 之一，严禁简写为 \"graph\"。\n"
     "4. 必须仅输出一个合法的 JSON 对象，不要包含额外解释、Markdown 标题或前后缀文字。\n\n"
     f"目标 JSON Schema：\n{MARITIME_JSON_SCHEMA_HINT}"
 )
@@ -76,6 +77,19 @@ def _build_evidence_prompt(question: str, retrieval: Dict[str, Any]) -> tuple[st
         )
     else:
         slots.append("【港口知识图谱事实】\n（未命中相关港口/城市/国家/航线三元组）")
+
+    weather = retrieval.get("weather")
+    if weather and weather.get("available"):
+        valid_ids.add("实时气象")
+        source_meta["实时气象"] = {
+            "source_type": "realtime_weather",
+            "title": f"{weather.get('port', '港口')}实时气象（Open-Meteo）",
+            "ref_id": weather.get("url", ""),
+        }
+        slots.append(
+            "【实时港口气象证据】（引用编号：[实时气象]）\n"
+            f"{weather['summary_text']}"
+        )
 
     all_docs = retrieval.get("final_news", [])
     fact_docs = [d for d in all_docs if d.get("doc_type") == "maritime_fact"]
@@ -188,6 +202,24 @@ def _build_retrieval_fallback(
             )
         parts.append("相关航运资讯摘要：\n" + "\n".join(f"- {ln}" for ln in news_lines))
 
+    weather = retrieval.get("weather")
+    if weather and weather.get("available"):
+        parts.append(f"实时港口气象：{weather['summary_text']} [实时气象]。")
+        meta = source_meta.get("实时气象") or {
+            "title": f"{weather.get('port', '港口')}实时气象（Open-Meteo）",
+            "ref_id": weather.get("url", ""),
+        }
+        citations.append(
+            CitationItem(
+                source_id="实时气象",
+                source_type="realtime_weather",
+                title=meta["title"],
+                ref_id=meta["ref_id"],
+            )
+        )
+        if weather.get("port") and weather["port"] not in entities:
+            entities.append(weather["port"])
+
     if not parts:
         return MaritimeQAResponse(
             answer="抱歉，当前航运知识图谱、事实百科与航运新闻库中未检索到与该问题直接相关的依据，无法给出可靠回答。",
@@ -215,15 +247,45 @@ def _build_retrieval_fallback(
     )
 
 
-def answer_question(question: str, allow_external_api: bool = True) -> Dict[str, Any]:
-    """执行多路召回 + 结构化生成 + Schema 校验/自修复，返回答案与全链路白盒追踪。"""
+def answer_question(question: str, allow_external_api: bool = True, session_id: str = "") -> Dict[str, Any]:
+    """执行短期记忆改写 + 受控 Agent 规划/多路召回 + 结构化生成与校验，返回答案与全链路白盒追踪。"""
     t_total = time.perf_counter()
-    retrieval = retrieve_multirecall(
-        question,
-        enable_vector=allow_external_api,
-        enable_rerank=allow_external_api,
+    mem_store = get_session_memory()
+    mem_trace = mem_store.rewrite_with_memory(session_id, question)
+    effective_question = mem_trace["rewritten_question"]
+
+    retrieval = run_controlled_plan(
+        effective_question,
+        allow_external_api=allow_external_api,
+        max_steps=3,
     )
-    user_prompt, valid_ids, source_meta = _build_evidence_prompt(question, retrieval)
+    retrieval["trace"].setdefault("agent", {})["memory"] = mem_trace
+    user_prompt, valid_ids, source_meta = _build_evidence_prompt(effective_question, retrieval)
+
+    def _record_and_pack(structured_payload: Dict[str, Any], validation_payload: Dict[str, Any]) -> Dict[str, Any]:
+        if session_id:
+            ent_list = list(structured_payload.get("entities") or [])
+            if not ent_list:
+                ent_list = list(retrieval["graph"].get("entity_names", []))
+            mem_summary = mem_store.record_turn(
+                session_id=session_id,
+                question=question,
+                rewritten_question=effective_question,
+                answer=structured_payload.get("answer", ""),
+                entities=ent_list,
+                refusal=bool(structured_payload.get("refusal")),
+            )
+            retrieval["trace"]["agent"]["memory"]["after"] = mem_summary
+        return {
+            "structured": structured_payload,
+            "validation": validation_payload,
+            "trace": retrieval["trace"],
+            "evidence": {
+                "graph": retrieval["graph"],
+                "news": retrieval["final_news"],
+                "weather": retrieval.get("weather"),
+            },
+        }
 
     # 1. 证据不足前置安全拒答
     if not retrieval["evidence_sufficient"]:
@@ -237,9 +299,9 @@ def answer_question(question: str, allow_external_api: bool = True) -> Dict[str,
         )
         retrieval["trace"]["timings_ms"]["generation"] = 0.0
         retrieval["trace"]["timings_ms"]["total"] = round((time.perf_counter() - t_total) * 1000, 2)
-        return {
-            "structured": refusal_obj.model_dump(),
-            "validation": {
+        return _record_and_pack(
+            refusal_obj.model_dump(),
+            {
                 "json_valid": True,
                 "schema_valid": True,
                 "citation_valid": True,
@@ -247,12 +309,7 @@ def answer_question(question: str, allow_external_api: bool = True) -> Dict[str,
                 "repaired": False,
                 "mode": "pre_retrieval_refusal",
             },
-            "trace": retrieval["trace"],
-            "evidence": {
-                "graph": retrieval["graph"],
-                "news": retrieval["final_news"],
-            },
-        }
+        )
 
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
     base_url = os.getenv("OPENAI_BASE_URL", "https://api.deepseek.com").strip()
@@ -262,12 +319,12 @@ def answer_question(question: str, allow_external_api: bool = True) -> Dict[str,
 
     # 2. 未登录门禁：不触发任何外部 API，仅返回免费只读检索摘要
     if not allow_external_api:
-        fallback = _build_retrieval_fallback(question, retrieval, source_meta, reason="login_required")
+        fallback = _build_retrieval_fallback(effective_question, retrieval, source_meta, reason="login_required")
         retrieval["trace"]["timings_ms"]["generation"] = 0.0
         retrieval["trace"]["timings_ms"]["total"] = round((time.perf_counter() - t_total) * 1000, 2)
-        return {
-            "structured": fallback.model_dump(),
-            "validation": {
+        return _record_and_pack(
+            fallback.model_dump(),
+            {
                 "json_valid": True,
                 "schema_valid": True,
                 "citation_valid": True,
@@ -276,21 +333,16 @@ def answer_question(question: str, allow_external_api: bool = True) -> Dict[str,
                 "requires_login": True,
                 "mode": "retrieval_only_login_required",
             },
-            "trace": retrieval["trace"],
-            "evidence": {
-                "graph": retrieval["graph"],
-                "news": retrieval["final_news"],
-            },
-        }
+        )
 
     # 3. 无 API Key 时走纯净检索演示降级
     if not api_key:
-        fallback = _build_retrieval_fallback(question, retrieval, source_meta, reason="no_api_key")
+        fallback = _build_retrieval_fallback(effective_question, retrieval, source_meta, reason="no_api_key")
         retrieval["trace"]["timings_ms"]["generation"] = 0.0
         retrieval["trace"]["timings_ms"]["total"] = round((time.perf_counter() - t_total) * 1000, 2)
-        return {
-            "structured": fallback.model_dump(),
-            "validation": {
+        return _record_and_pack(
+            fallback.model_dump(),
+            {
                 "json_valid": True,
                 "schema_valid": True,
                 "citation_valid": True,
@@ -298,12 +350,7 @@ def answer_question(question: str, allow_external_api: bool = True) -> Dict[str,
                 "repaired": False,
                 "mode": "retrieval_only_no_key",
             },
-            "trace": retrieval["trace"],
-            "evidence": {
-                "graph": retrieval["graph"],
-                "news": retrieval["final_news"],
-            },
-        }
+        )
 
     # 3. 调用 OpenAI 兼容模型（3090 微调模型或 DeepSeek）+ 结构化校验与 1 次自修复
     model_name = resolve_llm_model(base_url, configured_model)
@@ -422,12 +469,4 @@ def answer_question(question: str, allow_external_api: bool = True) -> Dict[str,
     retrieval["trace"]["timings_ms"]["generation"] = round((time.perf_counter() - t_gen) * 1000, 2)
     retrieval["trace"]["timings_ms"]["total"] = round((time.perf_counter() - t_total) * 1000, 2)
 
-    return {
-        "structured": structured_dict,
-        "validation": validation_info,
-        "trace": retrieval["trace"],
-        "evidence": {
-            "graph": retrieval["graph"],
-            "news": retrieval["final_news"],
-        },
-    }
+    return _record_and_pack(structured_dict, validation_info)

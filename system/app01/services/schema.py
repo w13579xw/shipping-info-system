@@ -12,9 +12,9 @@ from pydantic import BaseModel, Field, ValidationError
 
 
 class CitationItem(BaseModel):
-    source_id: str = Field(..., description="引用编号，例如 图谱、百科1 或 新闻1")
-    source_type: Literal["knowledge_graph", "maritime_fact", "news"] = Field(
-        ..., description="来源类型：knowledge_graph、maritime_fact 或 news"
+    source_id: str = Field(..., description="引用编号，例如 图谱、百科1、新闻1 或 实时气象")
+    source_type: Literal["knowledge_graph", "maritime_fact", "news", "realtime_weather"] = Field(
+        ..., description="来源类型：knowledge_graph、maritime_fact、news 或 realtime_weather"
     )
     title: str = Field(..., min_length=1, description="来源标题或图谱实体关系说明")
     ref_id: str = Field("", description="对应文章/百科 ID 或三元组标识")
@@ -31,8 +31,8 @@ class MaritimeQAResponse(BaseModel):
 
 MARITIME_JSON_SCHEMA_HINT = (
     '{\n'
-    '  "answer": "基于检索证据的中文回答，关键结论后必须附带引用标注如 [图谱]、[百科1] 或 [新闻1]",\n'
-    '  "citations": [{"source_id": "新闻1", "source_type": "knowledge_graph | maritime_fact | news", "title": "来源标题", "ref_id": "news_xxx"}],\n'
+    '  "answer": "基于检索证据的中文回答，关键结论后必须附带引用标注如 [图谱]、[百科1]、[新闻1] 或 [实时气象]",\n'
+    '  "citations": [{"source_id": "新闻1", "source_type": "knowledge_graph | maritime_fact | news | realtime_weather", "title": "来源标题", "ref_id": "news_xxx"}],\n'
     '  "entities": ["实体1", "实体2"],\n'
     '  "confidence": "high | medium | low",\n'
     '  "refusal": false,\n'
@@ -132,9 +132,9 @@ def validate_and_score_response(
             "parsed": None,
         }
 
-    # 引用真实性核验：所有声明的 source_id 及正文中出现的 [图谱]/[百科N]/[新闻N] 必须属于真实证据集
+    # 引用真实性核验：所有声明的 source_id 及正文中出现的 [图谱]/[百科N]/[新闻N]/[实时气象] 必须属于真实证据集
     cited_ids = {c.source_id for c in parsed.citations}
-    inline_tags = set(re.findall(r"\[(图谱|百科\d+|新闻\d+)\]", parsed.answer))
+    inline_tags = set(re.findall(r"\[(图谱|百科\d+|新闻\d+|实时气象)\]", parsed.answer))
     all_referenced = cited_ids | inline_tags
     unknown_refs = all_referenced - valid_source_ids
 

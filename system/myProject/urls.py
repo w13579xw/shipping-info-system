@@ -19,10 +19,12 @@ urlpatterns = [
     path("api/auth/register", auth.auth_register_disabled, name="auth_register_disabled"),
     path("register/", auth.auth_register_disabled, name="register_disabled"),
 
-    # 多路召回结构化智能问答 API
+    # 多路召回结构化智能问答与 Agent 工具/会话 API
     path("qa", qa.qa_page, name="qa_page"),
     path("qa/ask", qa.ask_question, name="qa_ask_legacy"),
     path("api/qa/ask", qa.ask_question, name="qa_ask"),
+    path("api/qa/session/reset", qa.reset_session, name="qa_session_reset"),
+    path("api/agent/tools", qa.list_agent_tools, name="agent_tools"),
 
     # 航运新闻与权威事实百科 API
     path("news/list", news.news_list, name="news_list"),

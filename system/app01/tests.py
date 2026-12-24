@@ -257,3 +257,129 @@ class ApiKeyAuthGateTests(TestCase):
             s3 = self.client.get("/api/system/status").json()
             self.assertFalse(s3["auth"]["authenticated"])
             self.assertFalse(s3["pipeline"]["llm_enabled"])
+
+
+class AgentP2CapabilitiesTests(TestCase):
+    def setUp(self):
+        self.client = Client()
+
+    def test_tool_registry_and_validation(self):
+        from app01.services.agent_tools import execute_tool
+
+        r_tools = self.client.get("/api/agent/tools")
+        self.assertEqual(r_tools.status_code, 200)
+        payload = r_tools.json()["data"]
+        self.assertEqual(payload["count"], 5)
+        names = {t["name"] for t in payload["tools"]}
+        self.assertEqual(
+            names,
+            {"query_port_kg", "search_maritime_news", "search_maritime_facts", "get_port_weather", "get_freight_index_brief"},
+        )
+
+        # 未知工具与非法参数拦截
+        bad_tool = execute_tool("non_existent_tool", {})
+        self.assertFalse(bad_tool["ok"])
+        bad_args = execute_tool("search_maritime_news", {"top_k": 999})
+        self.assertFalse(bad_args["ok"])
+        self.assertIn("校验失败", bad_args["error"])
+
+    def test_multi_turn_memory_rewrite_and_reset(self):
+        sid = "test_mem_sess_01"
+        with patch.dict(os.environ, {"QA_AUTH_REQUIRED": "false", "OPENAI_API_KEY": ""}):
+            r1 = self.client.post(
+                "/api/qa/ask",
+                data=json.dumps({"question": "上海港位于哪个城市和国家？", "session_id": sid}),
+                content_type="application/json",
+            )
+            self.assertEqual(r1.status_code, 200)
+            d1 = r1.json()["data"]
+            self.assertFalse(d1["trace"]["agent"]["memory"]["rewritten"])
+
+            # 指代追问：“它有哪些航线？” -> 应自动改写为包含“上海”或“上海港”
+            r2 = self.client.post(
+                "/api/qa/ask",
+                data=json.dumps({"question": "它有哪些航线？", "session_id": sid}),
+                content_type="application/json",
+            )
+            self.assertEqual(r2.status_code, 200)
+            mem2 = r2.json()["data"]["trace"]["agent"]["memory"]
+            self.assertTrue(mem2["rewritten"])
+            self.assertIn("上海", mem2["rewritten_question"])
+
+            # 清空会话记忆后不再改写
+            r_rst = self.client.post(
+                "/api/qa/session/reset",
+                data=json.dumps({"session_id": sid}),
+                content_type="application/json",
+            )
+            self.assertEqual(r_rst.status_code, 200)
+            self.assertTrue(r_rst.json()["data"]["cleared"])
+
+            r3 = self.client.post(
+                "/api/qa/ask",
+                data=json.dumps({"question": "它有哪些航线？", "session_id": sid}),
+                content_type="application/json",
+            )
+            self.assertFalse(r3.json()["data"]["trace"]["agent"]["memory"]["rewritten"])
+
+    def test_controlled_planning_weather_and_refusal_boundary(self):
+        from unittest.mock import MagicMock
+
+        mock_resp = MagicMock()
+        mock_resp.raise_for_status.return_value = None
+        mock_resp.json.return_value = {
+            "current": {
+                "time": "2026-12-24T16:00",
+                "temperature_2m": 11.2,
+                "wind_speed_10m": 18.5,
+                "wind_gusts_10m": 26.0,
+                "weather_code": 2,
+            }
+        }
+        with patch.dict(os.environ, {"QA_AUTH_REQUIRED": "false", "OPENAI_API_KEY": ""}), patch(
+            "app01.services.agent_tools.requests.get", return_value=mock_resp
+        ):
+            r_w = self.client.post(
+                "/api/qa/ask",
+                data=json.dumps({"question": "上海港现在的风力和天气怎么样？顺便查下它属于哪条航线。"}),
+                content_type="application/json",
+            )
+            self.assertEqual(r_w.status_code, 200)
+            dw = r_w.json()["data"]
+            self.assertEqual(dw["trace"]["agent"]["route"], "agent_planned")
+            self.assertLessEqual(dw["trace"]["agent"]["steps_executed"], 3)
+            self.assertTrue(dw["validation"]["schema_valid"])
+            sids = {c["source_id"] for c in dw["structured"]["citations"]}
+            self.assertIn("图谱", sids)
+            self.assertIn("实时气象", sids)
+
+            # 非港口天气问题仍应走 fast_rag 并正常拒答
+            r_ref = self.client.post(
+                "/api/qa/ask",
+                data=json.dumps({"question": "请帮我写一首关于西湖春天的七言绝句，并告诉我明天杭州温度。"}),
+                content_type="application/json",
+            )
+            d_ref = r_ref.json()["data"]
+            self.assertEqual(d_ref["trace"]["agent"]["route"], "fast_rag")
+            self.assertTrue(d_ref["structured"]["refusal"])
+
+    def test_agent_planned_respects_auth_gate(self):
+        env_cfg = {
+            "QA_AUTH_REQUIRED": "true",
+            "QA_AUTH_USERNAME": "demo_admin",
+            "QA_AUTH_PASSWORD": "test_pass_123",
+            "OPENAI_API_KEY": "dummy",
+            "EMBEDDING_API_KEY": "dummy",
+            "RERANK_API_KEY": "dummy",
+        }
+        with patch.dict(os.environ, env_cfg):
+            r = self.client.post(
+                "/api/qa/ask",
+                data=json.dumps({"question": "汇总近期 SCFI / CCFI 运价指数动态，并说明上海港所在航线。"}),
+                content_type="application/json",
+            )
+            self.assertEqual(r.status_code, 200)
+            d = r.json()["data"]
+            self.assertEqual(d["trace"]["agent"]["route"], "agent_planned")
+            self.assertEqual(d["validation"]["mode"], "retrieval_only_login_required")
+            self.assertTrue(d["validation"]["requires_login"])

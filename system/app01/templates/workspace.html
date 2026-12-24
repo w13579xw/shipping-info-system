@@ -510,10 +510,23 @@
             <span class="example-tag">向量语义复杂召回</span>
             <span class="example-text">海运企业电脑网络遭恶意加密软件索要赎金（零关键词命中，依赖向量召回）</span>
           </button>
+          <button class="example-btn" onclick="useExample('上海港现在的风力和天气怎么样？顺便查下它属于哪条航线。')">
+            <span class="example-tag">实时港口气象 Tool</span>
+            <span class="example-text">上海港现在的风力和天气怎么样？顺便查下它属于哪条航线。</span>
+          </button>
+          <button class="example-btn" onclick="useExample('汇总近期 SCFI / CCFI 运价指数动态，并说明上海港所在航线。')">
+            <span class="example-tag">运价指数 Tool 规划</span>
+            <span class="example-text">汇总近期 SCFI / CCFI 运价指数动态，并说明上海港所在航线。</span>
+          </button>
           <button class="example-btn" onclick="useExample('请帮我写一首关于西湖春天的七言绝句，并告诉我明天杭州温度。')">
             <span class="example-tag">证据不足拒答</span>
             <span class="example-text">请写一首关于西湖春天的诗，并告诉我明天杭州温度。</span>
           </button>
+        </div>
+
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;padding:7px 11px;border-radius:8px;background:var(--surface-muted);border:1px solid var(--border);font-size:12px;">
+          <div id="sessionMemoryStatus" style="color:var(--text-secondary);">多轮会话记忆：已记录 0 轮（支持指代追问如“它有哪些航线？”）</div>
+          <button type="button" class="btn-secondary" style="height:26px;padding:0 10px;font-size:12px;" onclick="resetSessionMemory()">清空会话</button>
         </div>
 
         <div class="qa-input-row">
@@ -744,6 +757,43 @@
       }
     }
 
+    function getOrCreateSessionId() {
+      let sid = sessionStorage.getItem("shipping_qa_session_id");
+      if (!sid) {
+        sid = "sess_" + Math.random().toString(36).slice(2, 12) + "_" + Date.now().toString(36);
+        sessionStorage.setItem("shipping_qa_session_id", sid);
+      }
+      return sid;
+    }
+
+    function updateMemoryBar(mem) {
+      const box = document.getElementById("sessionMemoryStatus");
+      if (!box) return;
+      if (!mem) {
+        box.textContent = "多轮会话记忆：已记录 0 轮（支持指代追问如“它有哪些航线？”）";
+        return;
+      }
+      const after = mem.after || {};
+      const turns = after.turn_count !== undefined ? after.turn_count : (mem.turn_count || 0);
+      const ents = after.entities || (mem.slots && mem.slots.entities) || [];
+      const entText = ents.length ? ` · 记忆实体：${ents.slice(0, 4).join(" / ")}` : "";
+      const rewriteText = mem.rewritten ? ` · 本轮已指代改写` : "";
+      box.textContent = `多轮会话记忆：已记录 ${turns} 轮${entText}${rewriteText}`;
+    }
+
+    async function resetSessionMemory() {
+      const sid = getOrCreateSessionId();
+      try {
+        await fetch("/api/qa/session/reset", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ session_id: sid })
+        });
+      } catch (e) {}
+      sessionStorage.removeItem("shipping_qa_session_id");
+      updateMemoryBar(null);
+    }
+
     async function submitQuestion() {
       const input = document.getElementById("questionInput");
       const question = input.value.trim();
@@ -757,7 +807,7 @@
         const resp = await fetch("/api/qa/ask", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ question })
+          body: JSON.stringify({ question, session_id: getOrCreateSessionId() })
         });
         const payload = await resp.json();
         if (!resp.ok) {
@@ -800,10 +850,13 @@
       // Answer with clickable citations
       const refMap = {};
       (st.citations || []).forEach(c => { refMap[c.source_id] = c; });
-      let htmlAnswer = escapeHtml(st.answer).replace(/\[(图谱|百科\d+|新闻\d+)\]/g, (m, sid) => {
+      let htmlAnswer = escapeHtml(st.answer).replace(/\[(图谱|百科\d+|新闻\d+|实时气象)\]/g, (m, sid) => {
         const c = refMap[sid];
         if (c && c.ref_id && (c.source_type === "news" || c.source_type === "maritime_fact")) {
           return `<a class="cite-chip" onclick="openDocModal('${escapeHtml(c.ref_id)}','${escapeHtml(c.source_type)}')">[${escapeHtml(sid)}]</a>`;
+        }
+        if (c && c.ref_id && c.source_type === "realtime_weather") {
+          return `<a class="cite-chip" href="${escapeHtml(c.ref_id)}" target="_blank" rel="noopener">[${escapeHtml(sid)}]</a>`;
         }
         return `<span class="cite-chip">[${escapeHtml(sid)}]</span>`;
       });
@@ -812,7 +865,7 @@
       // Citations list
       const cBox = document.getElementById("qaCitationsBox");
       const cList = document.getElementById("qaCitationsList");
-      const sourceLabel = (t) => t === "knowledge_graph" ? "港口知识图谱" : (t === "maritime_fact" ? "航运事实百科" : "航运新闻库");
+      const sourceLabel = (t) => t === "knowledge_graph" ? "港口知识图谱" : (t === "maritime_fact" ? "航运事实百科" : (t === "realtime_weather" ? "实时港口气象" : "航运新闻库"));
       if (st.citations && st.citations.length > 0) {
         cBox.classList.remove("hidden");
         cList.innerHTML = st.citations.map(c => `
@@ -880,7 +933,19 @@
         </div>
       `;
 
-      document.getElementById("traceGrid").innerHTML = graphHtml + bm25Html + vecHtml + rerankHtml;
+      const agent = tr.agent || {};
+      const mem = agent.memory || {};
+      updateMemoryBar(mem);
+      const toolCalls = agent.tool_calls || [];
+      const agentHtml = `
+        <div class="trace-card" style="grid-column:1 / -1;">
+          <h4>Agent 规划与短期记忆追踪（路由：${escapeHtml(agent.route || "fast_rag")} · 理由：${escapeHtml(agent.reason || "standard")} · 步数 ${agent.steps_executed || 0}/${agent.max_steps || 3}${agent.fallback_triggered ? " · 已触发兜底" : ""}）</h4>
+          <div>记忆改写：${mem.rewritten ? `<strong>${escapeHtml(mem.original_question)}</strong> → <strong>${escapeHtml(mem.rewritten_question)}</strong>（${escapeHtml(mem.rewrite_method)}）` : `未触发改写（${escapeHtml(mem.rewrite_method || "first_turn")}）`}</div>
+          ${toolCalls.length ? `<div style="margin-top:6px;">工具调用链：${toolCalls.map(tc => `<span class="badge ${tc.ok ? "badge-ok" : "badge-danger"}" style="margin-right:6px;">${escapeHtml(tc.tool)} (${tc.ok ? "OK" : "ERR"} · ${tc.elapsed_ms} ms)</span>`).join("")}</div>` : `<div style="color:var(--text-muted);margin-top:4px;">标准单轮问题走 fast_rag 快速路径，避免多步规划延迟开销。</div>`}
+        </div>
+      `;
+
+      document.getElementById("traceGrid").innerHTML = agentHtml + graphHtml + bm25Html + vecHtml + rerankHtml;
     }
 
     async function loadHotKeywords() {
