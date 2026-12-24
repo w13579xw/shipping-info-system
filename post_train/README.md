@@ -127,3 +127,21 @@ PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True SFT_MERGED_MODEL=./output/merge
 python eval_hard_benchmark.py --backend local --model ./output/merged_sft_v3_qwen3_8b --adapter ./output/grpo_v3_qwen3_8b/v0-.../checkpoint-30 --label "SFT+GRPO v3 (Qwen3-8B)" --batch-size 1 --max-input-length 4096 --disable-thinking
 swift deploy --model ./output/merged_sft_v3_qwen3_8b --adapters ./output/grpo_v3_qwen3_8b/v0-.../checkpoint-30 --merge_lora false --infer_backend pt --torch_dtype bfloat16 --template qwen3_nothinking --enable_thinking false --host 127.0.0.1 --port 8008 --served_model_name shipping-agent-qwen3-8b
 ```
+
+## 8. RTX 3090 本地化 Embedding + Rerank 服务（全离线零外部 API 闭环）
+
+使用 [download_bge_models.py](download_bge_models.py)（精简过滤跳过 `onnx/`、`imgs/`、`assets/`，仅需 `~4.58 GB` 磁盘）与 [serve_bge_3090.py](serve_bge_3090.py) 在单进程同端口 `8009` 暴露 OpenAI 兼容 `/v1/embeddings`（`BAAI/bge-m3`，1024d L2 归一化）与 `/v1/rerank`（`BAAI/bge-reranker-v2-m3`，sigmoid `(0,1)`）：
+
+```bash
+cd ~/shipping_post_train/post_train
+python download_bge_models.py
+nohup python serve_bge_3090.py --host 127.0.0.1 --port 8009 > deploy_bge.log 2>&1 < /dev/null &
+```
+
+本地 Web 通过 SSH 转发端口 `8008`（`Qwen3-8B`）与 `8009`（`bge-m3` + `reranker`）：
+
+```powershell
+ssh -N -o ServerAliveInterval=30 -L 127.0.0.1:8008:127.0.0.1:8008 -L 127.0.0.1:8009:127.0.0.1:8009 -p 2222 ez@127.0.0.1
+```
+
+在本地 `system/.env` 将 `EMBEDDING_BASE_URL` / `RERANK_BASE_URL` 改为 `http://127.0.0.1:8009/v1`、`EMBEDDING_API_KEY=EMPTY`、`RERANK_API_KEY=EMPTY` 即可切换为 100% 本地 3090 私有化链路。
