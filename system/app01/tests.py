@@ -634,3 +634,57 @@ class ModelRouterFailoverTests(TestCase):
         self.assertTrue(body["pipeline"]["primary_llm_configured"])
         self.assertTrue(body["pipeline"]["fallback_llm_configured"])
         self.assertEqual(body["pipeline"]["llm_model"], "shipping-agent-qwen3-8b")
+
+    def test_unauthenticated_never_calls_3090_primary_endpoints(self):
+        env_cfg = {
+            "QA_AUTH_REQUIRED": "true",
+            "QA_AUTH_USERNAME": "demo_admin",
+            "QA_AUTH_PASSWORD": "test_pass_123",
+            "PRIMARY_OPENAI_BASE_URL": "https://gpu-llm.example.com/v1",
+            "PRIMARY_OPENAI_API_KEY": "p_llm",
+            "PRIMARY_OPENAI_MODEL": "auto",
+            "PRIMARY_EMBEDDING_BASE_URL": "https://gpu-bge.example.com/v1",
+            "PRIMARY_EMBEDDING_API_KEY": "p_emb",
+            "PRIMARY_RERANK_BASE_URL": "https://gpu-bge.example.com/v1",
+            "PRIMARY_RERANK_API_KEY": "p_rr",
+            "OPENAI_API_KEY": "cloud_llm",
+            "EMBEDDING_API_KEY": "cloud_emb",
+            "RERANK_API_KEY": "cloud_rr",
+        }
+        with patch.dict(os.environ, env_cfg), patch(
+            "app01.services.model_router._probe_models_endpoint",
+            side_effect=AssertionError("unauthenticated must not probe 3090 LLM"),
+        ) as m_probe, patch(
+            "openai.OpenAI",
+            side_effect=AssertionError("unauthenticated must not call LLM/Embedding"),
+        ) as m_openai, patch(
+            "app01.services.hybrid_retriever.requests.post",
+            side_effect=AssertionError("unauthenticated must not call Rerank"),
+        ) as m_rr:
+            rs = self.client.get("/api/system/status")
+            self.assertEqual(rs.status_code, 200)
+            sd = rs.json()
+            self.assertFalse(sd["pipeline"]["llm_enabled"])
+            self.assertFalse(sd["pipeline"]["vector_query_enabled"])
+            self.assertFalse(sd["pipeline"]["rerank_enabled"])
+            self.assertEqual(sd["pipeline"]["llm_model"], "login_required_demo")
+
+            rq = self.client.post(
+                "/api/qa/ask",
+                data=json.dumps({"question": "上海港位于哪个城市和国家？"}),
+                content_type="application/json",
+            )
+            self.assertEqual(rq.status_code, 200)
+            qd = rq.json()["data"]
+            self.assertEqual(qd["validation"]["mode"], "retrieval_only_login_required")
+            self.assertTrue(qd["validation"]["requires_login"])
+
+            rn = self.client.get("/api/news/list", {"keyword": "集装箱", "mode": "hybrid"})
+            self.assertEqual(rn.status_code, 200)
+            nd = rn.json()["data"]
+            self.assertEqual(nd["mode"], "bm25")
+            self.assertEqual(nd["downgraded_reason"], "login_required")
+
+            m_probe.assert_not_called()
+            m_openai.assert_not_called()
+            m_rr.assert_not_called()
