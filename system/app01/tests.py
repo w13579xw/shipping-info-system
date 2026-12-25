@@ -383,3 +383,254 @@ class AgentP2CapabilitiesTests(TestCase):
             self.assertEqual(d["trace"]["agent"]["route"], "agent_planned")
             self.assertEqual(d["validation"]["mode"], "retrieval_only_login_required")
             self.assertTrue(d["validation"]["requires_login"])
+
+
+class ModelRouterFailoverTests(TestCase):
+    def setUp(self):
+        from app01.services.model_router import clear_model_cache, get_cooldown_tracker
+
+        self.client = Client()
+        get_cooldown_tracker().reset_all()
+        clear_model_cache()
+
+    def tearDown(self):
+        from app01.services.model_router import clear_model_cache, get_cooldown_tracker
+
+        get_cooldown_tracker().reset_all()
+        clear_model_cache()
+
+    def test_resolve_llm_model_sends_bearer_header(self):
+        from unittest.mock import MagicMock
+        from app01.services.model_router import resolve_llm_model
+
+        captured = {}
+
+        def fake_urlopen(req, timeout=2.5):
+            captured["auth"] = req.get_header("Authorization")
+            captured["url"] = req.full_url
+            m = MagicMock()
+            m.__enter__.return_value = m
+            m.read.return_value = json.dumps({"data": [{"id": "shipping-agent-qwen3-8b"}]}).encode("utf-8")
+            return m
+
+        with patch("app01.services.model_router.urllib.request.urlopen", side_effect=fake_urlopen):
+            model_id = resolve_llm_model("https://gpu.example.com/v1", "auto", api_key="secret_tok_99")
+        self.assertEqual(model_id, "shipping-agent-qwen3-8b")
+        self.assertEqual(captured["auth"], "Bearer secret_tok_99")
+        self.assertEqual(captured["url"], "https://gpu.example.com/v1/models")
+
+    def test_primary_llm_healthy_uses_primary_only(self):
+        from unittest.mock import MagicMock
+
+        valid_json = json.dumps(
+            {
+                "answer": "上海港位于中国上海 [图谱]。",
+                "citations": [{"source_id": "图谱", "source_type": "knowledge_graph", "title": "港口知识图谱", "ref_id": ""}],
+                "entities": ["上海"],
+                "confidence": "high",
+                "refusal": False,
+                "refusal_reason": "",
+            },
+            ensure_ascii=False,
+        )
+        created_clients = []
+
+        class FakeOpenAI:
+            def __init__(self, api_key, base_url, max_retries=0):
+                created_clients.append((api_key, base_url))
+                self.chat = MagicMock()
+                msg = MagicMock()
+                msg.content = valid_json
+                choice = MagicMock()
+                choice.message = msg
+                resp = MagicMock()
+                resp.choices = [choice]
+                self.chat.completions.create.return_value = resp
+
+        env_cfg = {
+            "QA_AUTH_REQUIRED": "false",
+            "PRIMARY_OPENAI_BASE_URL": "https://gpu.example.com/v1",
+            "PRIMARY_OPENAI_API_KEY": "primary_secret",
+            "PRIMARY_OPENAI_MODEL": "auto",
+            "OPENAI_BASE_URL": "https://api.deepseek.com",
+            "OPENAI_API_KEY": "cloud_deepseek_secret",
+            "OPENAI_MODEL": "deepseek-chat",
+            "EMBEDDING_API_KEY": "",
+            "RERANK_API_KEY": "",
+        }
+        with patch.dict(os.environ, env_cfg), patch(
+            "app01.services.model_router._probe_models_endpoint",
+            return_value=(True, "shipping-agent-qwen3-8b", ""),
+        ), patch("openai.OpenAI", FakeOpenAI):
+            r = self.client.post(
+                "/api/qa/ask",
+                data=json.dumps({"question": "上海港位于哪个城市和国家？"}),
+                content_type="application/json",
+            )
+        self.assertEqual(r.status_code, 200)
+        d = r.json()["data"]
+        self.assertEqual(d["validation"]["mode"], "llm:shipping-agent-qwen3-8b")
+        self.assertEqual(d["trace"]["llm_routing"]["selected_tier"], "primary")
+        self.assertFalse(d["trace"]["llm_routing"]["fallback_triggered"])
+        self.assertEqual(created_clients, [("primary_secret", "https://gpu.example.com/v1")])
+
+    def test_primary_llm_failure_falls_back_and_enters_cooldown(self):
+        from unittest.mock import MagicMock
+
+        valid_json = json.dumps(
+            {
+                "answer": "上海港位于中国上海 [图谱]。",
+                "citations": [{"source_id": "图谱", "source_type": "knowledge_graph", "title": "港口知识图谱", "ref_id": ""}],
+                "entities": ["上海"],
+                "confidence": "high",
+                "refusal": False,
+                "refusal_reason": "",
+            },
+            ensure_ascii=False,
+        )
+        probe_calls = []
+        created_clients = []
+
+        def fake_probe(base_url, api_key="", timeout_sec=2.5):
+            probe_calls.append(base_url)
+            return False, "", "ConnectionError: tunnel offline"
+
+        class FakeOpenAI:
+            def __init__(self, api_key, base_url, max_retries=0):
+                created_clients.append((api_key, base_url))
+                self.chat = MagicMock()
+                msg = MagicMock()
+                msg.content = valid_json
+                choice = MagicMock()
+                choice.message = msg
+                resp = MagicMock()
+                resp.choices = [choice]
+                self.chat.completions.create.return_value = resp
+
+        env_cfg = {
+            "QA_AUTH_REQUIRED": "false",
+            "PRIMARY_OPENAI_BASE_URL": "https://gpu.example.com/v1",
+            "PRIMARY_OPENAI_API_KEY": "primary_secret",
+            "PRIMARY_OPENAI_MODEL": "auto",
+            "PRIMARY_COOLDOWN_SECONDS": "60",
+            "OPENAI_BASE_URL": "https://api.deepseek.com",
+            "OPENAI_API_KEY": "cloud_deepseek_secret",
+            "OPENAI_MODEL": "deepseek-chat",
+            "EMBEDDING_API_KEY": "",
+            "RERANK_API_KEY": "",
+        }
+        with patch.dict(os.environ, env_cfg), patch(
+            "app01.services.model_router._probe_models_endpoint",
+            side_effect=fake_probe,
+        ), patch("openai.OpenAI", FakeOpenAI):
+            r1 = self.client.post(
+                "/api/qa/ask",
+                data=json.dumps({"question": "上海港位于哪个城市和国家？"}),
+                content_type="application/json",
+            )
+            r2 = self.client.post(
+                "/api/qa/ask",
+                data=json.dumps({"question": "上海港位于哪个城市和国家？"}),
+                content_type="application/json",
+            )
+
+        d1 = r1.json()["data"]
+        d2 = r2.json()["data"]
+        self.assertEqual(d1["validation"]["mode"], "llm:deepseek-chat(fallback)")
+        self.assertEqual(d1["trace"]["llm_routing"]["selected_tier"], "fallback")
+        self.assertTrue(d1["trace"]["llm_routing"]["fallback_triggered"])
+        self.assertIn("primary_unreachable", d1["trace"]["llm_routing"]["fallback_reason"])
+        # 第二次请求命中熔断冷却期，不再探测离线主节点
+        self.assertEqual(len(probe_calls), 1)
+        self.assertIn("primary_in_cooldown", d2["trace"]["llm_routing"]["fallback_reason"])
+        # 确保云端 DeepSeek 密钥只发送到 DeepSeek 地址
+        self.assertTrue(all(url == "https://api.deepseek.com" for _, url in created_clients))
+
+    def test_primary_embedding_and_rerank_fallback(self):
+        from unittest.mock import MagicMock
+        from app01.services.hybrid_retriever import rerank_candidates
+        from app01.services.news_store import get_news_store
+
+        store = get_news_store()
+        emb_calls = []
+
+        class FakeEmbOpenAI:
+            def __init__(self, api_key, base_url, max_retries=0):
+                self.base_url = base_url
+                self.embeddings = MagicMock()
+
+                def fake_create(model, input, timeout=12):
+                    emb_calls.append((api_key, base_url))
+                    if "gpu.example.com" in base_url:
+                        raise RuntimeError("primary offline")
+                    m = MagicMock()
+                    d0 = MagicMock()
+                    d0.embedding = [1.0] * 1024
+                    m.data = [d0]
+                    return m
+
+                self.embeddings.create.side_effect = fake_create
+
+        rr_calls = []
+
+        def fake_post(url, headers, json, timeout):
+            rr_calls.append((headers.get("Authorization"), url))
+            if "gpu.example.com" in url:
+                raise RuntimeError("primary rerank offline")
+            m = MagicMock()
+            m.raise_for_status.return_value = None
+            m.json.return_value = {"results": [{"index": 0, "relevance_score": 0.91}]}
+            return m
+
+        env_cfg = {
+            "PRIMARY_EMBEDDING_BASE_URL": "https://gpu.example.com/v1",
+            "PRIMARY_EMBEDDING_API_KEY": "p_emb",
+            "EMBEDDING_BASE_URL": "https://api.siliconflow.cn/v1",
+            "EMBEDDING_API_KEY": "sf_emb",
+            "PRIMARY_RERANK_BASE_URL": "https://gpu.example.com/v1",
+            "PRIMARY_RERANK_API_KEY": "p_rr",
+            "RERANK_BASE_URL": "https://api.siliconflow.cn/v1",
+            "RERANK_API_KEY": "sf_rr",
+            "ENABLE_RERANK": "true",
+        }
+        with patch.dict(os.environ, env_cfg), patch("openai.OpenAI", FakeEmbOpenAI), patch(
+            "app01.services.hybrid_retriever.requests.post", side_effect=fake_post
+        ):
+            vec, status = store.encode_query("上海港运价")
+            cands = [{"title": "标题", "text": "正文", "chunk_id": "c1", "article_id": "a1"}]
+            ranked, rr_mode, _ = rerank_candidates("上海港运价", cands, top_k=1)
+
+        self.assertIsNotNone(vec)
+        self.assertEqual(status, "ok")
+        self.assertEqual(emb_calls, [("p_emb", "https://gpu.example.com/v1"), ("sf_emb", "https://api.siliconflow.cn/v1")])
+        self.assertEqual(len(ranked), 1)
+        self.assertEqual(rr_mode, "rerank:BAAI/bge-reranker-v2-m3(fallback)")
+        self.assertEqual(
+            rr_calls,
+            [("Bearer p_rr", "https://gpu.example.com/v1/rerank"), ("Bearer sf_rr", "https://api.siliconflow.cn/v1/rerank")],
+        )
+
+    def test_system_status_reports_routing_mode_without_secrets(self):
+        env_cfg = {
+            "QA_AUTH_REQUIRED": "false",
+            "PRIMARY_OPENAI_BASE_URL": "https://secret-gpu.example.com/v1",
+            "PRIMARY_OPENAI_API_KEY": "top_secret_primary",
+            "PRIMARY_OPENAI_MODEL": "auto",
+            "OPENAI_API_KEY": "top_secret_cloud",
+            "OPENAI_MODEL": "deepseek-chat",
+        }
+        with patch.dict(os.environ, env_cfg), patch(
+            "app01.services.model_router._probe_models_endpoint",
+            return_value=(True, "shipping-agent-qwen3-8b", ""),
+        ):
+            resp = self.client.get("/api/system/status")
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        raw = json.dumps(body, ensure_ascii=False)
+        self.assertNotIn("top_secret_primary", raw)
+        self.assertNotIn("top_secret_cloud", raw)
+        self.assertNotIn("secret-gpu.example.com", raw)
+        self.assertEqual(body["pipeline"]["llm_routing_mode"], "primary_with_fallback")
+        self.assertTrue(body["pipeline"]["primary_llm_configured"])
+        self.assertTrue(body["pipeline"]["fallback_llm_configured"])
+        self.assertEqual(body["pipeline"]["llm_model"], "shipping-agent-qwen3-8b")

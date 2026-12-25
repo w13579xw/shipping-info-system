@@ -4,36 +4,17 @@
 支持三类权威证据源：港口知识图谱（[图谱]）、航运事实百科（[百科N]）、航运新闻（[新闻N]）
 """
 
-import json
 import os
 import time
-import urllib.request
 from typing import Any, Dict, List, Set
 
-_MODEL_CACHE: Dict[str, Any] = {"base_url": "", "model": "", "ts": 0.0}
-
-
-def resolve_llm_model(base_url: str, configured_model: str) -> str:
-    """当 OPENAI_MODEL=auto 时，动态读取本地推理端点当前挂载的模型 ID。"""
-    model_cfg = (configured_model or "").strip() or "deepseek-chat"
-    if model_cfg.lower() != "auto":
-        return model_cfg
-    now = time.monotonic()
-    if _MODEL_CACHE["base_url"] == base_url and _MODEL_CACHE["model"] and (now - _MODEL_CACHE["ts"]) < 10.0:
-        return str(_MODEL_CACHE["model"])
-    try:
-        url = f"{base_url.rstrip('/')}/models"
-        req = urllib.request.Request(url, method="GET")
-        with urllib.request.urlopen(req, timeout=2.0) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
-        items = payload.get("data") or []
-        if items and isinstance(items[0], dict) and items[0].get("id"):
-            resolved = str(items[0]["id"])
-            _MODEL_CACHE.update({"base_url": base_url, "model": resolved, "ts": now})
-            return resolved
-    except Exception:
-        pass
-    return "local-finetuned"
+from app01.services.model_router import (
+    get_cooldown_seconds,
+    get_cooldown_tracker,
+    get_llm_endpoints,
+    probe_llm_model,
+    resolve_llm_model,  # noqa: F401 - re-exported for backward compatibility
+)
 
 from app01.services.agent_planner import run_controlled_plan
 from app01.services.schema import (
@@ -311,10 +292,7 @@ def answer_question(question: str, allow_external_api: bool = True, session_id: 
             },
         )
 
-    api_key = os.getenv("OPENAI_API_KEY", "").strip()
-    base_url = os.getenv("OPENAI_BASE_URL", "https://api.deepseek.com").strip()
-    configured_model = os.getenv("OPENAI_MODEL", "deepseek-chat").strip()
-    timeout_sec = float(os.getenv("OPENAI_TIMEOUT", "90"))
+    llm_endpoints = get_llm_endpoints()
     use_json_mode = os.getenv("OPENAI_JSON_MODE", "auto").strip().lower()
 
     # 2. 未登录门禁：不触发任何外部 API，仅返回免费只读检索摘要
@@ -335,8 +313,8 @@ def answer_question(question: str, allow_external_api: bool = True, session_id: 
             },
         )
 
-    # 3. 无 API Key 时走纯净检索演示降级
-    if not api_key:
+    # 3. 无任何可用 LLM 端点时走纯净检索演示降级
+    if not llm_endpoints:
         fallback = _build_retrieval_fallback(effective_question, retrieval, source_meta, reason="no_api_key")
         retrieval["trace"]["timings_ms"]["generation"] = 0.0
         retrieval["trace"]["timings_ms"]["total"] = round((time.perf_counter() - t_total) * 1000, 2)
@@ -352,98 +330,163 @@ def answer_question(question: str, allow_external_api: bool = True, session_id: 
             },
         )
 
-    # 3. 调用 OpenAI 兼容模型（3090 微调模型或 DeepSeek）+ 结构化校验与 1 次自修复
-    model_name = resolve_llm_model(base_url, configured_model)
+    # 4. 主/备自动降级路由（3090 微调模型优先 -> 超时/离线/鉴权失败自动冷却并切换 DeepSeek）
+    cooldown = get_cooldown_tracker()
+    cooldown_sec = get_cooldown_seconds()
+    has_primary = any(ep["tier"] == "primary" for ep in llm_endpoints)
+    has_fallback = len(llm_endpoints) > 1
     t_gen = time.perf_counter()
-    repaired = False
-    mode_tag = f"llm:{model_name}"
+    fallback_triggered = False
+    fallback_reason = ""
+    routing_info: Dict[str, Any] = {
+        "configured_primary": has_primary,
+        "selected_tier": "",
+        "model": "",
+        "fallback_triggered": False,
+        "fallback_reason": "",
+        "primary_cooldown_remaining_s": 0.0,
+    }
 
-    def _create_completion(client: Any, msgs: List[Dict[str, str]], temp: float) -> Any:
+    def _create_completion(client: Any, model_id: str, msgs: List[Dict[str, str]], temp: float, req_timeout: Any) -> Any:
         if use_json_mode not in ("false", "0", "off", "no"):
             try:
                 return client.chat.completions.create(
-                    model=model_name,
+                    model=model_id,
                     messages=msgs,
                     temperature=temp,
                     max_tokens=1024,
                     response_format={"type": "json_object"},
-                    timeout=timeout_sec,
+                    timeout=req_timeout,
                 )
             except Exception:
                 pass
         return client.chat.completions.create(
-            model=model_name,
+            model=model_id,
             messages=msgs,
             temperature=temp,
             max_tokens=1024,
-            timeout=timeout_sec,
+            timeout=req_timeout,
         )
 
-    try:
-        from openai import OpenAI
+    structured_dict: Dict[str, Any] | None = None
+    validation_info: Dict[str, Any] | None = None
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": user_prompt},
+    ]
 
-        client = OpenAI(api_key=api_key, base_url=base_url)
-        messages = [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": user_prompt},
-        ]
-        resp = _create_completion(client, messages, temp=0.1)
-        raw_output = resp.choices[0].message.content or ""
-        check = validate_and_score_response(
-            raw_output,
-            valid_source_ids=valid_ids,
-            expected_refusal=None,
-            allow_minor_punct_fix=True,
+    for idx, ep in enumerate(llm_endpoints):
+        tier = ep["tier"]
+        is_last = idx == len(llm_endpoints) - 1
+        if tier == "primary" and has_fallback:
+            in_cd, remain_s, last_err = cooldown.is_in_cooldown("llm")
+            if in_cd:
+                fallback_triggered = True
+                fallback_reason = f"primary_in_cooldown ({remain_s}s)"
+                routing_info["primary_cooldown_remaining_s"] = remain_s
+                continue
+
+        ok_probe, model_name, probe_err = probe_llm_model(
+            ep["base_url"],
+            ep["model"],
+            api_key=ep["api_key"],
+            timeout_sec=min(ep["connect_timeout"], 2.5),
         )
+        if not ok_probe:
+            if tier == "primary":
+                cooldown.mark_failed("llm", probe_err or "probe_failed", cooldown_sec)
+                if not is_last:
+                    fallback_triggered = True
+                    fallback_reason = f"primary_unreachable: {probe_err}"
+                    continue
+            model_name = "local-finetuned" if ep["model"].lower() == "auto" else ep["model"]
 
-        if not (check["json_valid"] and check["schema_valid"] and check["citation_valid"]):
-            repaired = True
-            repair_messages = messages + [
-                {"role": "assistant", "content": raw_output},
-                {
-                    "role": "user",
-                    "content": (
-                        f"你的上一次 JSON 输出未通过校验：{check['error']}。\n"
-                        f"请严格按目标 JSON Schema 修复并仅输出合法 JSON，只能使用引用编号 {sorted(valid_ids)}。"
-                    ),
-                },
-            ]
-            resp2 = _create_completion(client, repair_messages, temp=0.0)
-            raw_output2 = resp2.choices[0].message.content or ""
-            check2 = validate_and_score_response(
-                raw_output2,
+        repaired = False
+        try:
+            from openai import OpenAI
+
+            try:
+                import httpx
+
+                req_timeout: Any = httpx.Timeout(timeout=ep["timeout"], connect=ep["connect_timeout"])
+            except Exception:
+                req_timeout = ep["timeout"]
+            client = OpenAI(api_key=ep["api_key"], base_url=ep["base_url"], max_retries=0)
+            resp = _create_completion(client, model_name, messages, temp=0.1, req_timeout=req_timeout)
+            raw_output = resp.choices[0].message.content or ""
+            check = validate_and_score_response(
+                raw_output,
                 valid_source_ids=valid_ids,
                 expected_refusal=None,
                 allow_minor_punct_fix=True,
             )
-            if check2["parsed"] is not None and check2["score"] >= check["score"]:
-                check = check2
 
-        if check["parsed"] is not None:
-            parsed_obj: MaritimeQAResponse = check["parsed"]
-            cleaned_citations: List[CitationItem] = []
-            for c in parsed_obj.citations:
-                if c.source_id in source_meta:
-                    m = source_meta[c.source_id]
-                    cleaned_citations.append(
-                        CitationItem(
-                            source_id=c.source_id,
-                            source_type=m["source_type"],  # type: ignore[arg-type]
-                            title=m["title"],
-                            ref_id=m["ref_id"],
+            if not (check["json_valid"] and check["schema_valid"] and check["citation_valid"]):
+                repaired = True
+                repair_messages = messages + [
+                    {"role": "assistant", "content": raw_output},
+                    {
+                        "role": "user",
+                        "content": (
+                            f"你的上一次 JSON 输出未通过校验：{check['error']}。\n"
+                            f"请严格按目标 JSON Schema 修复并仅输出合法 JSON，只能使用引用编号 {sorted(valid_ids)}。"
+                        ),
+                    },
+                ]
+                resp2 = _create_completion(client, model_name, repair_messages, temp=0.0, req_timeout=req_timeout)
+                raw_output2 = resp2.choices[0].message.content or ""
+                check2 = validate_and_score_response(
+                    raw_output2,
+                    valid_source_ids=valid_ids,
+                    expected_refusal=None,
+                    allow_minor_punct_fix=True,
+                )
+                if check2["parsed"] is not None and check2["score"] >= check["score"]:
+                    check = check2
+
+            if check["parsed"] is not None:
+                if tier == "primary":
+                    cooldown.mark_healthy("llm")
+                parsed_obj: MaritimeQAResponse = check["parsed"]
+                cleaned_citations: List[CitationItem] = []
+                for c in parsed_obj.citations:
+                    if c.source_id in source_meta:
+                        m = source_meta[c.source_id]
+                        cleaned_citations.append(
+                            CitationItem(
+                                source_id=c.source_id,
+                                source_type=m["source_type"],  # type: ignore[arg-type]
+                                title=m["title"],
+                                ref_id=m["ref_id"],
+                            )
                         )
-                    )
-            parsed_obj.citations = cleaned_citations
-            structured_dict = parsed_obj.model_dump()
-            validation_info = {
-                "json_valid": check["json_valid"],
-                "schema_valid": check["schema_valid"],
-                "citation_valid": check["citation_valid"],
-                "refusal_valid": check["refusal_valid"],
-                "repaired": repaired,
-                "mode": mode_tag,
-            }
-        else:
+                parsed_obj.citations = cleaned_citations
+                structured_dict = parsed_obj.model_dump()
+                mode_tag = f"llm:{model_name}(fallback)" if fallback_triggered else f"llm:{model_name}"
+                validation_info = {
+                    "json_valid": check["json_valid"],
+                    "schema_valid": check["schema_valid"],
+                    "citation_valid": check["citation_valid"],
+                    "refusal_valid": check["refusal_valid"],
+                    "repaired": repaired,
+                    "mode": mode_tag,
+                }
+                routing_info.update(
+                    {
+                        "selected_tier": tier,
+                        "model": model_name,
+                        "fallback_triggered": fallback_triggered,
+                        "fallback_reason": fallback_reason,
+                    }
+                )
+                break
+
+            if tier == "primary" and not is_last:
+                cooldown.mark_failed("llm", "invalid_json_output", cooldown_sec)
+                fallback_triggered = True
+                fallback_reason = "primary_invalid_json"
+                continue
+
             fallback = _build_retrieval_fallback(question, retrieval, source_meta, reason="llm_schema_fallback")
             structured_dict = fallback.model_dump()
             validation_info = {
@@ -454,7 +497,43 @@ def answer_question(question: str, allow_external_api: bool = True, session_id: 
                 "repaired": repaired,
                 "mode": "retrieval_fallback_after_invalid_json",
             }
-    except Exception:
+            routing_info.update(
+                {
+                    "selected_tier": tier,
+                    "model": model_name,
+                    "fallback_triggered": fallback_triggered,
+                    "fallback_reason": fallback_reason,
+                }
+            )
+            break
+        except Exception as exc:
+            err_tag = f"{type(exc).__name__}"
+            if tier == "primary":
+                cooldown.mark_failed("llm", err_tag, cooldown_sec)
+                if not is_last:
+                    fallback_triggered = True
+                    fallback_reason = f"primary_error: {err_tag}"
+                    continue
+            fallback = _build_retrieval_fallback(question, retrieval, source_meta, reason="llm_error_fallback")
+            structured_dict = fallback.model_dump()
+            validation_info = {
+                "json_valid": True,
+                "schema_valid": True,
+                "citation_valid": True,
+                "refusal_valid": True,
+                "repaired": False,
+                "mode": "retrieval_fallback_on_api_error",
+            }
+            routing_info.update(
+                {
+                    "selected_tier": tier,
+                    "model": model_name,
+                    "fallback_triggered": fallback_triggered,
+                    "fallback_reason": fallback_reason or err_tag,
+                }
+            )
+
+    if structured_dict is None or validation_info is None:
         fallback = _build_retrieval_fallback(question, retrieval, source_meta, reason="llm_error_fallback")
         structured_dict = fallback.model_dump()
         validation_info = {
@@ -466,6 +545,7 @@ def answer_question(question: str, allow_external_api: bool = True, session_id: 
             "mode": "retrieval_fallback_on_api_error",
         }
 
+    retrieval["trace"]["llm_routing"] = routing_info
     retrieval["trace"]["timings_ms"]["generation"] = round((time.perf_counter() - t_gen) * 1000, 2)
     retrieval["trace"]["timings_ms"]["total"] = round((time.perf_counter() - t_total) * 1000, 2)
 

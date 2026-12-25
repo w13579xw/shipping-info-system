@@ -92,51 +92,75 @@ def rerank_candidates(
     candidates: List[Dict[str, Any]],
     top_k: int = 5,
 ) -> Tuple[List[Dict[str, Any]], str, float]:
-    """调用兼容 /v1/rerank 接口（默认 BAAI/bge-reranker-v2-m3），无 Key 时自动降级 RRF。"""
+    """调用兼容 /v1/rerank 接口（支持主/备自动降级），无 Key 或全部失败时自动降级 RRF。"""
     t0 = time.perf_counter()
     if not candidates:
         return [], "no_candidates", 0.0
 
-    rerank_key = (os.getenv("RERANK_API_KEY") or os.getenv("EMBEDDING_API_KEY") or "").strip()
+    from app01.services.model_router import (
+        get_cooldown_seconds,
+        get_cooldown_tracker,
+        get_rerank_endpoints,
+    )
+
     rerank_enabled = os.getenv("ENABLE_RERANK", "true").lower() in ("1", "true", "yes")
-    if not rerank_enabled or not rerank_key:
+    endpoints = get_rerank_endpoints()
+    if not rerank_enabled or not endpoints:
         return candidates[:top_k], "rrf_fallback", round((time.perf_counter() - t0) * 1000, 2)
 
-    base_url = os.getenv("RERANK_BASE_URL", "https://api.siliconflow.cn/v1").rstrip("/")
-    model = os.getenv("RERANK_MODEL", "BAAI/bge-reranker-v2-m3").strip()
     docs = [f"{c['title']}\n{c['text']}" for c in candidates]
+    cooldown = get_cooldown_tracker()
+    cooldown_sec = get_cooldown_seconds()
+    has_fallback = len(endpoints) > 1
+    fallback_used = False
 
-    try:
-        resp = requests.post(
-            f"{base_url}/rerank",
-            headers={
-                "Authorization": f"Bearer {rerank_key}",
-                "Content-Type": "application/json",
-            },
-            json={
-                "model": model,
-                "query": query,
-                "documents": docs,
-                "top_n": min(top_k, len(docs)),
-                "return_documents": False,
-            },
-            timeout=12,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        results = data.get("results") or data.get("data") or []
-        reranked: List[Dict[str, Any]] = []
-        for item in results:
-            idx = item.get("index")
-            if idx is None or idx < 0 or idx >= len(candidates):
+    for idx, ep in enumerate(endpoints):
+        tier = ep["tier"]
+        if tier == "primary" and has_fallback:
+            in_cd, _, _ = cooldown.is_in_cooldown("rerank")
+            if in_cd:
+                fallback_used = True
                 continue
-            cand = dict(candidates[idx])
-            cand["rerank_score"] = round(float(item.get("relevance_score", item.get("score", 0.0))), 4)
-            reranked.append(cand)
-        if reranked:
-            return reranked[:top_k], f"rerank:{model}", round((time.perf_counter() - t0) * 1000, 2)
-    except Exception:
-        pass
+        base_url = ep["base_url"].rstrip("/")
+        model = ep["model"]
+        try:
+            resp = requests.post(
+                f"{base_url}/rerank",
+                headers={
+                    "Authorization": f"Bearer {ep['api_key']}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": model,
+                    "query": query,
+                    "documents": docs,
+                    "top_n": min(top_k, len(docs)),
+                    "return_documents": False,
+                },
+                timeout=ep["timeout"],
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            results = data.get("results") or data.get("data") or []
+            reranked: List[Dict[str, Any]] = []
+            for item in results:
+                ridx = item.get("index")
+                if ridx is None or ridx < 0 or ridx >= len(candidates):
+                    continue
+                cand = dict(candidates[ridx])
+                cand["rerank_score"] = round(float(item.get("relevance_score", item.get("score", 0.0))), 4)
+                reranked.append(cand)
+            if reranked:
+                if tier == "primary":
+                    cooldown.mark_healthy("rerank")
+                mode_tag = f"rerank:{model}(fallback)" if fallback_used else f"rerank:{model}"
+                return reranked[:top_k], mode_tag, round((time.perf_counter() - t0) * 1000, 2)
+        except Exception as exc:
+            if tier == "primary":
+                cooldown.mark_failed("rerank", type(exc).__name__, cooldown_sec)
+                if idx < len(endpoints) - 1:
+                    fallback_used = True
+                    continue
 
     return candidates[:top_k], "rrf_fallback_on_error", round((time.perf_counter() - t0) * 1000, 2)
 

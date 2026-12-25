@@ -10,6 +10,8 @@ RTX 3090 单进程轻量化 Embedding + Rerank 服务（协议 100% 兼容 Silic
 """
 
 import argparse
+import hmac
+import os
 import threading
 import time
 from typing import List, Optional, Union
@@ -17,7 +19,7 @@ from typing import List, Optional, Union
 import torch
 import torch.nn.functional as F
 import uvicorn
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 from transformers import AutoModel, AutoModelForSequenceClassification, AutoTokenizer
 
@@ -114,15 +116,32 @@ class BGEServerState:
         return results
 
 
-def build_app(state: BGEServerState) -> FastAPI:
+def _verify_bearer(authorization: Optional[str], expected_key: str) -> None:
+    if not expected_key:
+        return
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Invalid or missing API key")
+    token = authorization[7:].strip()
+    if not token or not hmac.compare_digest(token, expected_key):
+        raise HTTPException(status_code=401, detail="Invalid or missing API key")
+
+
+def build_app(state: BGEServerState, api_key: str = "") -> FastAPI:
+    expected_key = (api_key or "").strip()
     app = FastAPI(title="Local BGE-M3 Embedding & Reranker Service")
 
     @app.get("/healthz")
     def healthz():
-        return {"status": "ok", "device": state.device, "dtype": str(state.dtype)}
+        return {
+            "status": "ok",
+            "device": state.device,
+            "dtype": str(state.dtype),
+            "auth_enabled": bool(expected_key),
+        }
 
     @app.get("/v1/models")
-    def list_models():
+    def list_models(authorization: Optional[str] = Header(default=None)):
+        _verify_bearer(authorization, expected_key)
         now = int(time.time())
         return {
             "object": "list",
@@ -133,7 +152,8 @@ def build_app(state: BGEServerState) -> FastAPI:
         }
 
     @app.post("/v1/embeddings")
-    def create_embeddings(req: EmbeddingRequest):
+    def create_embeddings(req: EmbeddingRequest, authorization: Optional[str] = Header(default=None)):
+        _verify_bearer(authorization, expected_key)
         texts = [req.input] if isinstance(req.input, str) else list(req.input)
         if not texts:
             raise HTTPException(status_code=400, detail="input must not be empty")
@@ -149,7 +169,8 @@ def build_app(state: BGEServerState) -> FastAPI:
         }
 
     @app.post("/v1/rerank")
-    def rerank_docs(req: RerankRequest):
+    def rerank_docs(req: RerankRequest, authorization: Optional[str] = Header(default=None)):
+        _verify_bearer(authorization, expected_key)
         results = state.rerank(req.query, req.documents, req.top_n, req.return_documents)
         return {
             "model": req.model or RERANK_MODEL_ID,
@@ -166,10 +187,13 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8009)
     parser.add_argument("--dtype", default="bfloat16")
+    parser.add_argument("--api-key", default=os.getenv("BGE_API_KEY", "").strip())
     args = parser.parse_args()
 
+    api_key = (args.api_key or "").strip()
+    print(f"[AUTH] Bearer API key authentication: {'ENABLED' if api_key else 'DISABLED'}", flush=True)
     state = BGEServerState(args.bge_m3_path, args.reranker_path, dtype_name=args.dtype)
-    app = build_app(state)
+    app = build_app(state, api_key=api_key)
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
 
 

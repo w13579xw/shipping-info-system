@@ -7,7 +7,7 @@
 
 | 优先级 | 演进方向 | 当前现状与实测瓶颈 | 最小必要方案 | 触发前提 |
 | :---: | :--- | :--- | :--- | :--- |
-| **P0** | **部署上线方式** | 阶段 2 本地 3090 `swift deploy`（`shipping-agent-qwen3-8b`）+ 动态 `/v1/models` 探测已跑通；公网公开 Demo 推进中 | 阶段 1 免费轻量云 Demo（Render，DeepSeek API）；阶段 2 3090 `swift deploy` / `vLLM` 主备混合路由 | 对外演示（简历直链体验）或本地微调模型联调对比 |
+| **P0** | **部署上线方式** | **阶段 1 & 2 已落地**：Render 公网 Demo 已上线；已实现 `model_router.py` 主/备自动降级（带 60s 熔断冷却）与 3090 双端口 Bearer API Key 鉴权（`start_3090_services.sh`） | 阶段 1 免费轻量云 Demo（已完成）；阶段 2 主/备混合路由 + 鉴权（已完成）；阶段 3 Cloudflare Tunnel + Docker Compose | 需公网 Demo 常驻直连 3090 推理端点 |
 | **P1** | **更大参数量模型升级** | **核心扩参已完成**：`Qwen3-8B` 非思考模式 4-bit QLoRA 将 `long_tri_source_synthesis` 从 `26.7%` 提至 `93.3%`，`N=60` 对抗总通过率达 `96.7% (0.9917)` | 补充 `IFEval` / `RGB` / `ALCE` 公开基准防遗忘抽检与 `SFT` / `DPO` / `GRPO` 横向消融 | 需要验证通用能力无退化或做算法论文级对照 |
 | **P2** | **Agent 能力扩展** | **已完成核心落地**：有界短期会话 `Memory` + 5 个只读 `Tools / MCP` + `max_steps<=3` 受控 `Planning` | 后续可按需接入商业 AIS / 船期与付费 SCFI/CCFI 实时接口 | 出现真实商业船位监控或实时付费指数订阅需求 |
 | **P3** | **系统级工程完善** | 同步 WSGI Web 服务、内存 NumPy 检索（1,500 切片足够）、手工回放脚本 | ASGI 异步化 + Nginx L7 负载均衡；Redis 多级缓存；`10万+` 切片触发迁移 Qdrant/Milvus；OpenTelemetry + Bad Case 回流飞轮 | 并发请求排队、语料规模跨越单机内存上限，或需要持续线上迭代闭环 |

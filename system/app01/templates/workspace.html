@@ -736,8 +736,11 @@
         const s = await res.json();
         renderAuthArea(s.auth);
         const factsCount = s.facts ? s.facts.articles : 0;
+        const routingHint = s.pipeline.llm_routing_mode === "primary_with_fallback"
+          ? (s.pipeline.primary_in_cooldown ? "（主节点冷却·备用）" : "（主/备）")
+          : "";
         const llmLabel = s.pipeline.llm_enabled
-          ? s.pipeline.llm_model
+          ? `${s.pipeline.llm_model}${routingHint}`
           : (s.pipeline.llm_model === "login_required_demo" ? "需登录解锁（检索演示）" : "检索直出演示");
         const pills = [
           `港口图谱 ${s.kg.records} 条记录 / ${s.kg.entities["港口"] || 0} 港口`,
@@ -935,12 +938,19 @@
 
       const agent = tr.agent || {};
       const mem = agent.memory || {};
+      const routing = tr.llm_routing || {};
+      const routingBadge = routing.configured_primary
+        ? `<div style="margin-top:4px;">模型路由：${routing.fallback_triggered
+            ? `<span class="badge badge-warn">备用模型 ${escapeHtml(routing.model || "")}（主节点离线自动降级 · ${escapeHtml(routing.fallback_reason || "")}）</span>`
+            : `<span class="badge badge-ok">主模型 ${escapeHtml(routing.model || "")}（3090 微调）</span>`}</div>`
+        : "";
       updateMemoryBar(mem);
       const toolCalls = agent.tool_calls || [];
       const agentHtml = `
         <div class="trace-card" style="grid-column:1 / -1;">
           <h4>Agent 规划与短期记忆追踪（路由：${escapeHtml(agent.route || "fast_rag")} · 理由：${escapeHtml(agent.reason || "standard")} · 步数 ${agent.steps_executed || 0}/${agent.max_steps || 3}${agent.fallback_triggered ? " · 已触发兜底" : ""}）</h4>
           <div>记忆改写：${mem.rewritten ? `<strong>${escapeHtml(mem.original_question)}</strong> → <strong>${escapeHtml(mem.rewritten_question)}</strong>（${escapeHtml(mem.rewrite_method)}）` : `未触发改写（${escapeHtml(mem.rewrite_method || "first_turn")}）`}</div>
+          ${routingBadge}
           ${toolCalls.length ? `<div style="margin-top:6px;">工具调用链：${toolCalls.map(tc => `<span class="badge ${tc.ok ? "badge-ok" : "badge-danger"}" style="margin-right:6px;">${escapeHtml(tc.tool)} (${tc.ok ? "OK" : "ERR"} · ${tc.elapsed_ms} ms)</span>`).join("")}</div>` : `<div style="color:var(--text-muted);margin-top:4px;">标准单轮问题走 fast_rag 快速路径，避免多步规划延迟开销。</div>`}
         </div>
       `;

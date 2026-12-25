@@ -186,23 +186,50 @@ class NewsStore:
     def encode_query(self, query: str) -> Tuple[Optional[np.ndarray], str]:
         if self.embeddings is None:
             return None, "skipped_no_index"
-        api_key = os.getenv("EMBEDDING_API_KEY", "").strip()
-        if not api_key:
+        from app01.services.model_router import (
+            get_cooldown_seconds,
+            get_cooldown_tracker,
+            get_embedding_endpoints,
+        )
+
+        endpoints = get_embedding_endpoints()
+        if not endpoints:
             return None, "skipped_no_key"
-        base_url = os.getenv("EMBEDDING_BASE_URL", "https://api.siliconflow.cn/v1").strip()
-        model = self.vector_meta.get("model") or os.getenv("EMBEDDING_MODEL", "BAAI/bge-m3").strip()
+
+        cooldown = get_cooldown_tracker()
+        cooldown_sec = get_cooldown_seconds()
+        has_fallback = len(endpoints) > 1
+        meta_model = self.vector_meta.get("model") if self.vector_meta else None
+
         try:
             from openai import OpenAI
-
-            client = OpenAI(api_key=api_key, base_url=base_url)
-            resp = client.embeddings.create(model=model, input=[query], timeout=12)
-            vec = np.asarray(resp.data[0].embedding, dtype=np.float32)
-            norm = np.linalg.norm(vec)
-            if norm > 0:
-                vec = vec / norm
-            return vec, "ok"
         except Exception:
             return None, "error"
+
+        for idx, ep in enumerate(endpoints):
+            tier = ep["tier"]
+            if tier == "primary" and has_fallback:
+                in_cd, _, _ = cooldown.is_in_cooldown("embedding")
+                if in_cd:
+                    continue
+            model = meta_model or ep["model"]
+            try:
+                client = OpenAI(api_key=ep["api_key"], base_url=ep["base_url"], max_retries=0)
+                resp = client.embeddings.create(model=model, input=[query], timeout=ep["timeout"])
+                vec = np.asarray(resp.data[0].embedding, dtype=np.float32)
+                norm = np.linalg.norm(vec)
+                if norm > 0:
+                    vec = vec / norm
+                if tier == "primary":
+                    cooldown.mark_healthy("embedding")
+                return vec, "ok"
+            except Exception as exc:
+                if tier == "primary":
+                    cooldown.mark_failed("embedding", type(exc).__name__, cooldown_sec)
+                if idx < len(endpoints) - 1:
+                    continue
+                return None, "error"
+        return None, "error"
 
     def search_vector(
         self,

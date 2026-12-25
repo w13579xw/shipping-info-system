@@ -60,7 +60,7 @@ python manage.py runserver 0.0.0.0:8000
 
 | 接口 | 说明 |
 | :--- | :--- |
-| `POST /api/qa` | 问答主入口，支持 `session_id` 多轮短期记忆、受控 Agent 规划与白盒追踪返回 |
+| `POST /api/qa/ask` | 问答主入口，支持 `session_id` 多轮短期记忆、受控 Agent 规划与白盒追踪返回 |
 | `POST /api/qa/session/reset` | 清空指定会话的短期记忆与实体/日期槽位 |
 | `GET /api/agent/tools` | 查看已注册的 5 个只读 Agent Tool Pydantic Schema |
 | `GET /api/news` / `GET /api/facts/<fact_id>` | 航运新闻日期/关键词/语义检索（未登录时 `vector`/`hybrid` 降级 `bm25`）与百科详情 |
@@ -82,13 +82,14 @@ python manage.py runserver 0.0.0.0:8000
 - 仓库已提供瘦身版 [system/Dockerfile](system/Dockerfile)（~180MB）及根目录 Blueprint [render.yaml](render.yaml)（同步维护 [system/render.yaml](system/render.yaml)），默认单 Worker + 4 线程适配 Render Free 512MB 内存。
 - 当前在线实例：<https://shipping-info-v2-demo.onrender.com/>（Branch: `main`，Root Directory: `system`，Health Check Path: `/healthz`）。
 - 环境变量：配置 `OPENAI_API_KEY`（DeepSeek）及可选 `EMBEDDING_API_KEY` / `RERANK_API_KEY`（SiliconFlow）；公网部署建议同时开启单账号门禁 `QA_AUTH_REQUIRED=true`、`QA_AUTH_USERNAME`、`QA_AUTH_PASSWORD` 防止外部 API 额度被匿名消耗。未登录或未配置 API Key 时自动降级为免费只读多路检索摘要演示模式。
+- **主/备自动降级路由**（`system/app01/services/model_router.py`）：可选配置 `PRIMARY_OPENAI_BASE_URL` + `PRIMARY_OPENAI_API_KEY`（以及可选 `PRIMARY_EMBEDDING_*` / `PRIMARY_RERANK_*`），使公网 Demo 优先路由至 3090 微调模型（配合 Cloudflare Tunnel HTTPS 暴露）；主节点离线、超时或鉴权失败时自动触发冷却熔断（默认 `PRIMARY_COOLDOWN_SECONDS=60`）并无缝切回 DeepSeek / SiliconFlow，且主/备密钥严格隔离。
 
 ## RTX 3090 后训练与全量评测
 
 - 后训练完整步骤见 [post_train/README.md](post_train/README.md)，完整检索与多阶段对比数据见 [eval/BENCHMARK_REPORT.md](eval/BENCHMARK_REPORT.md)：
   - `N=66` 常规盲测集：`Base (1.5B)` `48.8% (0.4879)` → `DeepSeek API` `0.8545→1.0000` → **`SFT+GRPO v2/v3 (1.5B & Qwen3-8B)` `100.0% (1.0000)`**；
   - `N=60` 高难度对抗压测集：`Base (1.5B)` `0.0%` → `DeepSeek API (优化版)` `66.7% (0.9167)` → `SFT+GRPO v3 (1.5B)` `75.0% (0.8275)` → **`SFT+GRPO v3 (Qwen3-8B, 非思考 QLoRA)` `96.7% (0.9917)`**（其中长三源综合 `26.7%→93.3%`，防引用注入与强干扰拒答均达 `100.0%`），并已通过 `swift deploy`（端口 `8008`）+ 动态 `/v1/models` 探测实测接入本地 Django 前端。
-  - **本地 Embedding + Rerank 服务**：支持通过 `post_train/serve_bge_3090.py`（默认端口 `8009`）在单卡 3090 同进程部署 `BAAI/bge-m3` + `BAAI/bge-reranker-v2-m3`，配合 `swift deploy`（`Qwen3-8B`，端口 `8008`）组成全私有化零外部 API 链路。
+  - **本地 Embedding + Rerank 服务与 Bearer API Key 鉴权**：支持通过 [post_train/start_3090_services.sh](post_train/start_3090_services.sh) 一键拉起 `8008`（`swift deploy --api_key`）与 `8009`（`serve_bge_3090.py` 读取 `BGE_API_KEY` 校验 `Authorization: Bearer`），从 `~/shipping_post_train/.local_api_key` 读取密钥，配合 `PRIMARY_*` 路由与 Cloudflare Tunnel 安全暴露给公网 Demo。
 - 检索对比评测：
   ```bash
   python eval/build_retrieval_benchmark.py
@@ -101,7 +102,7 @@ python manage.py runserver 0.0.0.0:8000
 
 | 优先级 | 演进方向 | 当前进展 / 瓶颈 | 最小必要方案 | 触发前提 |
 | :---: | :--- | :--- | :--- | :--- |
-| **P0** | **部署上线方式** | **Render 公网 Demo 已上线**（[shipping-info-v2-demo.onrender.com](https://shipping-info-v2-demo.onrender.com/)），并配单账号 API 门禁；3090 本地 LLM + BGE 服务已具备闭环脚本 | 阶段 1 免费轻量云 Demo（Render，已完成）；阶段 2 主/备模型路由（本地微调模型优先，超时降级 DeepSeek API）；阶段 3 Docker Compose + `/healthz` | 需要本地微调模型常驻高可用或双通道灾备 |
+| **P0** | **部署上线方式** | **阶段 1 & 阶段 2 核心已落地**：Render 公网 Demo 已上线（[shipping-info-v2-demo.onrender.com](https://shipping-info-v2-demo.onrender.com/)），已实现主/备自动降级路由与 3090 双端口 Bearer API Key 鉴权 | 阶段 1 免费轻量云 Demo（已完成）；阶段 2 `PRIMARY_*` 主/备自动降级 + 3090 端 Bearer 鉴权（已完成）；阶段 3 Docker Compose + Cloudflare Tunnel 常驻接入 | 需让公网 Render Demo 长期直连 3090 推理端点 |
 | **P1** | **模型规模与公开基准评测** | `Qwen3-8B` 扩参已将 `N=60` 对抗总通过率从 `75.0%` 提至 **`96.7% (0.9917)`** | 补充 **`IFEval`**（格式/指令）、**`RGB`**（噪声鲁棒/拒答）、**`ALCE`**（引用忠实度）防遗忘抽检，以及 `SFT` / `DPO` / `GRPO` 同数据消融 | 需校验领域后训练是否导致通用能力退化或横向对比对齐算法 |
 | **P2** | **Agent 能力演进** | **已完成核心落地**：有界短期 `Memory` + 5 个只读 `Tools / MCP` + `max_steps<=3` 受控 `Planning` | 配套 `session_memory.py`、`agent_tools.py`（含 Open-Meteo 实时港口气象与 SCFI/CCFI/BDI 速览）、`agent_planner.py` 及零依赖 Stdio MCP Server（[scripts/mcp_server.py](scripts/mcp_server.py)）；后续可按需接入 AIS 与付费指数 API | 出现商业船位追踪或实时付费运价指数订阅需求 |
 | **P3** | **系统级工程完善** | 同步 WSGI、内存 NumPy 矩阵（1,500 切片 <10MB）、手工评测回放 | **并发与负载均衡**：ASGI 异步视图 + Nginx L7 分流 + Redis 分布式限流/熔断；**存储扩展**：语料达 `10万+` 切片再迁 Qdrant/Milvus 与 Neo4j；**可观测与飞轮**：OpenTelemetry 分段 P50/P95 延迟/Token 成本监控 + 线上 Bad Case 回流再训练 | 出现并发排队、语料跨越单机内存上限，或需要持续线上数据迭代闭环 |
