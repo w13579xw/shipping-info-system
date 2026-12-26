@@ -436,7 +436,7 @@ class ModelRouterFailoverTests(TestCase):
         created_clients = []
 
         class FakeOpenAI:
-            def __init__(self, api_key, base_url, max_retries=0):
+            def __init__(self, api_key, base_url, max_retries=0, default_headers=None):
                 created_clients.append((api_key, base_url))
                 self.chat = MagicMock()
                 msg = MagicMock()
@@ -496,7 +496,7 @@ class ModelRouterFailoverTests(TestCase):
             return False, "", "ConnectionError: tunnel offline"
 
         class FakeOpenAI:
-            def __init__(self, api_key, base_url, max_retries=0):
+            def __init__(self, api_key, base_url, max_retries=0, default_headers=None):
                 created_clients.append((api_key, base_url))
                 self.chat = MagicMock()
                 msg = MagicMock()
@@ -555,7 +555,7 @@ class ModelRouterFailoverTests(TestCase):
         emb_calls = []
 
         class FakeEmbOpenAI:
-            def __init__(self, api_key, base_url, max_retries=0):
+            def __init__(self, api_key, base_url, max_retries=0, default_headers=None):
                 self.base_url = base_url
                 self.embeddings = MagicMock()
 
@@ -688,3 +688,12 @@ class ModelRouterFailoverTests(TestCase):
             m_probe.assert_not_called()
             m_openai.assert_not_called()
             m_rr.assert_not_called()
+
+    def test_ngrok_skip_browser_warning_header(self):
+        from app01.services.model_router import get_extra_headers
+
+        self.assertEqual(
+            get_extra_headers("https://demo-agent.ngrok-free.app/v1"),
+            {"ngrok-skip-browser-warning": "1"},
+        )
+        self.assertEqual(get_extra_headers("https://api.deepseek.com"), {})

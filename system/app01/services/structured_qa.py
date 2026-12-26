@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Set
 from app01.services.model_router import (
     get_cooldown_seconds,
     get_cooldown_tracker,
+    get_extra_headers,
     get_llm_endpoints,
     probe_llm_model,
     resolve_llm_model,  # noqa: F401 - re-exported for backward compatibility
@@ -411,7 +412,13 @@ def answer_question(question: str, allow_external_api: bool = True, session_id: 
                 req_timeout: Any = httpx.Timeout(timeout=ep["timeout"], connect=ep["connect_timeout"])
             except Exception:
                 req_timeout = ep["timeout"]
-            client = OpenAI(api_key=ep["api_key"], base_url=ep["base_url"], max_retries=0)
+            extra_headers = get_extra_headers(ep["base_url"])
+            client = OpenAI(
+                api_key=ep["api_key"],
+                base_url=ep["base_url"],
+                max_retries=0,
+                default_headers=extra_headers or None,
+            )
             resp = _create_completion(client, model_name, messages, temp=0.1, req_timeout=req_timeout)
             raw_output = resp.choices[0].message.content or ""
             check = validate_and_score_response(

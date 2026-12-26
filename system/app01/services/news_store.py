@@ -190,6 +190,7 @@ class NewsStore:
             get_cooldown_seconds,
             get_cooldown_tracker,
             get_embedding_endpoints,
+            get_extra_headers,
         )
 
         endpoints = get_embedding_endpoints()
@@ -214,7 +215,13 @@ class NewsStore:
                     continue
             model = meta_model or ep["model"]
             try:
-                client = OpenAI(api_key=ep["api_key"], base_url=ep["base_url"], max_retries=0)
+                extra_headers = get_extra_headers(ep["base_url"])
+                client = OpenAI(
+                    api_key=ep["api_key"],
+                    base_url=ep["base_url"],
+                    max_retries=0,
+                    default_headers=extra_headers or None,
+                )
                 resp = client.embeddings.create(model=model, input=[query], timeout=ep["timeout"])
                 vec = np.asarray(resp.data[0].embedding, dtype=np.float32)
                 norm = np.linalg.norm(vec)

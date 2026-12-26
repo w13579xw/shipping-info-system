@@ -100,6 +100,7 @@ def rerank_candidates(
     from app01.services.model_router import (
         get_cooldown_seconds,
         get_cooldown_tracker,
+        get_extra_headers,
         get_rerank_endpoints,
     )
 
@@ -129,6 +130,7 @@ def rerank_candidates(
                 headers={
                     "Authorization": f"Bearer {ep['api_key']}",
                     "Content-Type": "application/json",
+                    **get_extra_headers(base_url),
                 },
                 json={
                     "model": model,

@@ -158,3 +158,16 @@ bash ~/shipping_post_train/post_train/start_3090_services.sh
 ```
 
 随后在 Render 环境变量中配置 `PRIMARY_OPENAI_BASE_URL`、`PRIMARY_OPENAI_API_KEY`、`PRIMARY_OPENAI_MODEL=auto`（可选同步配置 `PRIMARY_EMBEDDING_*` / `PRIMARY_RERANK_*`），即可让公网 Demo 优先走 3090 微调模型、离线或超时自动冷却 60 秒并无缝降级至 DeepSeek API。
+
+### 单端口统一网关（`8010`）+ ngrok 免费固定域名（推荐免域名方案）
+
+通过 [gateway_3090.py](gateway_3090.py)（`127.0.0.1:8010`）将 `8008`（LLM）和 `8009`（BGE-M3 + Reranker）合并为单个带 Bearer 鉴权的入口，配合 [start_3090_ngrok.sh](start_3090_ngrok.sh) 绑定 1 个免费 ngrok 固定域名（Render 端已自动附带 `ngrok-skip-browser-warning: 1`）：
+
+```bash
+# 1. 绑定 ngrok authtoken 并保存固定域名（不含 https://）
+~/bin/ngrok config add-authtoken <YOUR_NGROK_AUTHTOKEN>
+echo "your-domain.ngrok-free.app" > ~/shipping_post_train/.ngrok_domain
+
+# 2. 启动 8010 统一网关与 ngrok 隧道，自动完成 401/200 全端点鉴权自检
+bash ~/shipping_post_train/post_train/start_3090_ngrok.sh
+```

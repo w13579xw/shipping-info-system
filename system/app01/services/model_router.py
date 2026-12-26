@@ -74,9 +74,16 @@ def _is_loopback_url(url: str) -> bool:
         return False
 
 
+def get_extra_headers(base_url: str) -> Dict[str, str]:
+    """ngrok 免费域名需附带跳过浏览器提示页请求头，防止 API 返回 HTML 拦截页。"""
+    if base_url and "ngrok" in base_url.lower():
+        return {"ngrok-skip-browser-warning": "1"}
+    return {}
+
+
 def _probe_models_endpoint(base_url: str, api_key: str = "", timeout_sec: float = 2.5) -> Tuple[bool, str, str]:
     url = f"{base_url.rstrip('/')}/models"
-    headers = {"Accept": "application/json"}
+    headers = {"Accept": "application/json", **get_extra_headers(base_url)}
     if api_key and api_key != "local-no-key":
         headers["Authorization"] = f"Bearer {api_key}"
     req = urllib.request.Request(url, headers=headers, method="GET")
